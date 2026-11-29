@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -20,14 +21,64 @@ class _SearchScreenState extends State<SearchScreen> {
   final List<String> _categories = ['All', 'movie', 'series', 'anime', 'sports', 'music', 'live'];
   final List<String> _languages = ['All', 'Hindi', 'Bengali', 'English', 'Japanese'];
 
+  Timer? _debounce;
+  bool _isSearchingOnline = false;
+  List<ContentItem> _onlineResults = [];
+
+  void _onQueryChanged(String query) {
+    _debounce?.cancel();
+    if (query.trim().isEmpty) {
+      setState(() {
+        _isSearchingOnline = false;
+        _onlineResults = [];
+      });
+      return;
+    }
+
+    final providerService = context.read<ProviderService>();
+    _debounce = Timer(const Duration(milliseconds: 300), () async {
+      setState(() => _isSearchingOnline = true);
+      final res = await providerService.searchOnline(
+        query,
+        category: _selectedCategory,
+        language: _selectedLanguage,
+      );
+      if (mounted) {
+        setState(() {
+          _isSearchingOnline = false;
+          _onlineResults = res;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final providerService = context.watch<ProviderService>();
-    final results = providerService.search(
+    final localResults = providerService.search(
       _controller.text,
       category: _selectedCategory,
       language: _selectedLanguage,
     );
+
+    // Merge online results and local results seamlessly
+    final Map<String, ContentItem> mergedMap = {};
+    for (final item in _onlineResults) {
+      mergedMap[item.deduplicationKey] = item;
+    }
+    for (final item in localResults) {
+      if (!mergedMap.containsKey(item.deduplicationKey)) {
+        mergedMap[item.deduplicationKey] = item;
+      }
+    }
+    final results = mergedMap.values.toList();
 
     return Scaffold(
       backgroundColor: const Color(0xFF141414),
@@ -45,22 +96,28 @@ class _SearchScreenState extends State<SearchScreen> {
                   Expanded(
                     child: TextField(
                       controller: _controller,
-                      onChanged: (_) => setState(() {}),
+                      onChanged: _onQueryChanged,
                       autofocus: false,
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                       decoration: const InputDecoration(
-                        hintText: 'Search movies, anime, live cricket...',
+                        hintText: 'Search any movie, anime, channel (e.g. Hanuman)...',
                         hintStyle: TextStyle(color: Colors.white38),
                         border: InputBorder.none,
                         isDense: true,
                       ),
                     ),
                   ),
-                  if (_controller.text.isNotEmpty)
+                  if (_isSearchingOnline)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE50914)),
+                    )
+                  else if (_controller.text.isNotEmpty)
                     GestureDetector(
                       onTap: () {
                         _controller.clear();
-                        setState(() {});
+                        _onQueryChanged('');
                       },
                       child: const Icon(Icons.close, color: Colors.white70, size: 20),
                     ),
@@ -85,7 +142,10 @@ class _SearchScreenState extends State<SearchScreen> {
                               : (cat == 'live' ? 'Live TV' : '${cat[0].toUpperCase()}${cat.substring(1)}');
                           final isSelected = _selectedCategory == cat;
                           return GestureDetector(
-                            onTap: () => setState(() => _selectedCategory = cat),
+                            onTap: () {
+                              setState(() => _selectedCategory = cat);
+                              _onQueryChanged(_controller.text);
+                            },
                             child: Container(
                               margin: const EdgeInsets.only(right: 8),
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -124,7 +184,10 @@ class _SearchScreenState extends State<SearchScreen> {
                       style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                       items: _languages.map((l) => DropdownMenuItem(value: l, child: Text(l))).toList(),
                       onChanged: (val) {
-                        if (val != null) setState(() => _selectedLanguage = val);
+                        if (val != null) {
+                          setState(() => _selectedLanguage = val);
+                          _onQueryChanged(_controller.text);
+                        }
                       },
                     ),
                   ),
@@ -146,9 +209,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildPopularSearches(ProviderService providerService) {
     final popular = [
-      ...providerService.allSeries.take(3),
-      ...providerService.allMovies.take(3),
-      ...providerService.allAnime.take(3),
+      ...providerService.allSeries.take(4),
+      ...providerService.allMovies.take(4),
+      ...providerService.allAnime.take(4),
     ];
 
     return ListView(
@@ -160,49 +223,50 @@ class _SearchScreenState extends State<SearchScreen> {
           style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 12),
-        ...popular.map(
-          (item) => GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => DetailScreen(item: item)),
-            ),
-            child: Container(
+        ...popular.map((item) => Container(
               margin: const EdgeInsets.only(bottom: 10),
-              color: const Color(0xFF262626),
-              child: Row(
-                children: [
-                  if (item.backdropUrl != null || item.posterUrl != null)
-                    CachedNetworkImage(
-                      imageUrl: item.backdropUrl ?? item.posterUrl!,
-                      width: 120,
-                      height: 70,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, __, ___) => Container(width: 120, height: 70, color: Colors.white10),
-                    )
-                  else
-                    Container(width: 120, height: 70, color: Colors.white10),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      item.title,
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.only(right: 16),
-                    child: Icon(Icons.play_circle_outline, color: Colors.white, size: 28),
-                  ),
-                ],
+              decoration: BoxDecoration(
+                color: const Color(0xFF262626),
+                borderRadius: BorderRadius.circular(4),
               ),
-            ),
-          ),
-        ),
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: item.posterUrl != null
+                      ? CachedNetworkImage(
+                          imageUrl: item.posterUrl!,
+                          httpHeaders: const {
+                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                          },
+                          width: 50,
+                          height: 60,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => Container(width: 50, height: 60, color: Colors.black26),
+                        )
+                      : Container(width: 50, height: 60, color: Colors.black26),
+                ),
+                title: Text(
+                  item.title,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                subtitle: Text(
+                  '${item.type.toUpperCase()} • ${item.year ?? 2024}',
+                  style: const TextStyle(color: Colors.white38, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.play_circle_outline, color: Colors.white70, size: 28),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailScreen(item: item)),
+                ),
+              ),
+            )),
       ],
     );
   }
 
   Widget _buildResultsGrid(List<ContentItem> results) {
-    if (results.isEmpty) {
+    if (results.isEmpty && !_isSearchingOnline) {
       return const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -210,7 +274,7 @@ class _SearchScreenState extends State<SearchScreen> {
             Icon(Icons.search_off, color: Colors.white38, size: 54),
             SizedBox(height: 12),
             Text(
-              'No matches found across all sources.',
+              'No matches found. Try searching another title.',
               style: TextStyle(color: Colors.white70, fontSize: 15),
             ),
           ],

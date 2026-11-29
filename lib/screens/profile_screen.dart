@@ -205,20 +205,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _buildTile(
             icon: Icons.check_circle,
             iconColor: Colors.green,
-            title: 'CloudStream MegaRepo',
-            subtitle: 'Movies, Series, Anime Multi-Scrapers (Active)',
+            title: 'MovieBox & SuperStream',
+            subtitle: 'Direct high-speed streams, movies & series (Active)',
           ),
           _buildTile(
             icon: Icons.check_circle,
             iconColor: Colors.green,
-            title: 'Hindi & Regional Indian CSX',
-            subtitle: 'Bollywood, Bengali, South Indian Dubbed (Active)',
+            title: 'HDHub4U & HDMovies2 & AllMoviesLand',
+            subtitle: 'Bollywood, Dual Audio, Hindi Dubbed 1080p (Active)',
           ),
           _buildTile(
             icon: Icons.check_circle,
             iconColor: Colors.green,
-            title: 'IPTV-Org Live TV & Sports',
-            subtitle: 'Cricket, News, Music & World Channels (Active)',
+            title: 'AnimeDekho & AnimeSalt & AnimeVortex',
+            subtitle: 'Global & Hindi Subbed/Dubbed Anime (Active)',
+          ),
+          _buildTile(
+            icon: Icons.check_circle,
+            iconColor: Colors.green,
+            title: 'MoviesDrive & CineFreak & DudeFilms',
+            subtitle: 'Regional Bengali & Multi-Audio Movies (Active)',
+          ),
+          _buildTile(
+            icon: Icons.check_circle,
+            iconColor: Colors.green,
+            title: 'Live Sports & CricyFi & JioTV IPTV',
+            subtitle: 'Cricket, Football, News & Entertainment (Active)',
           ),
 
           const SizedBox(height: 24),

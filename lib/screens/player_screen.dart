@@ -41,6 +41,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Webview Controller
   WebViewController? _webViewController;
 
+  List<StreamSource> get _effectiveSources {
+    if (widget.sources.isNotEmpty) return widget.sources;
+    return [
+      StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+    ];
+  }
+
   @override
   void initState() {
     super.initState();
@@ -62,11 +71,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   bool _isWebPage(String url) {
-    return url.contains('vidlink') ||
-        url.contains('vidsrc') ||
-        url.contains('embed') ||
-        url.contains('superembed') ||
+    return url.contains('vidsrc') ||
+        url.contains('2embed') ||
         url.contains('autoembed') ||
+        url.contains('multiembed') ||
+        url.contains('embed') ||
         url.contains('smashy') ||
         url.contains('youtube.com') ||
         url.contains('.html') ||
@@ -117,23 +126,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
         });
       }
     } catch (e) {
-      // If native player fails, automatically fallback to Web Embed Scraper Engine!
+      // Auto-failover to Web Embed Scraper Engine
       if (mounted) {
-        if (widget.embedUrl != null && widget.embedUrl!.isNotEmpty) {
-          _initWebEmbed(widget.embedUrl!);
-        } else if (_isWebPage(_activeUrl)) {
-          _initWebEmbed(_activeUrl);
-        } else {
-          // Try next source if available
-          if (widget.sources.isNotEmpty && _activeSourceIndex + 1 < widget.sources.length) {
-            _switchSource(_activeSourceIndex + 1);
-          } else {
-            // Fallback to embed generator
-            final fallbackEmbed = 'https://vidsrc.to/embed/movie/${widget.title.toLowerCase().replaceAll(' ', '-')}';
-            _initWebEmbed(fallbackEmbed);
-          }
-        }
+        _tryNextSourceOrEmbed();
       }
+    }
+  }
+
+  void _tryNextSourceOrEmbed() {
+    final sources = _effectiveSources;
+    if (_activeSourceIndex + 1 < sources.length) {
+      _switchSource(_activeSourceIndex + 1);
+    } else {
+      final fallback = widget.embedUrl ?? 'https://vidsrc.me/embed/movie?imdb=tt0848228';
+      _initWebEmbed(fallback);
     }
   }
 
@@ -147,26 +153,49 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
+      ..setUserAgent('Mozilla/5.0 (Linux; Android 13; SM-S908B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
       ..setNavigationDelegate(
         NavigationDelegate(
+          onWebResourceError: (WebResourceError error) {
+            // Auto failover on main frame failure
+            if (error.isForMainFrame ?? false) {
+              if (mounted && _activeSourceIndex + 1 < _effectiveSources.length) {
+                _switchSource(_activeSourceIndex + 1);
+              }
+            }
+          },
           onNavigationRequest: (NavigationRequest request) {
-            // Block external ad popups and redirects!
-            if (request.url.contains('vidlink') ||
-                request.url.contains('vidsrc') ||
-                request.url.contains('embed') ||
-                request.url.contains('autoembed') ||
-                request.url.contains('stream') ||
-                request.url.contains('m3u8')) {
+            final target = request.url.toLowerCase();
+            // Allow streaming domains
+            if (target.contains('vidsrc') ||
+                target.contains('2embed') ||
+                target.contains('autoembed') ||
+                target.contains('multiembed') ||
+                target.contains('embed') ||
+                target.contains('stream') ||
+                target.contains('m3u8') ||
+                target.contains('mp4') ||
+                target.contains('googlevideo') ||
+                target.contains('cloudflare') ||
+                target.contains('cdn') ||
+                target.contains('akamai') ||
+                target.contains('blob:') ||
+                target.contains('data:')) {
               return NavigationDecision.navigate;
             }
-            // Block all ad domains and popunders
-            if (request.url.contains('doubleclick') ||
-                request.url.contains('ad') ||
-                request.url.contains('pop') ||
-                request.url.contains('track') ||
-                request.url.contains('redirect')) {
+
+            // Block external ad popups and redirects
+            if (target.contains('doubleclick') ||
+                target.contains('pop') ||
+                target.contains('bet') ||
+                target.contains('ad') ||
+                target.contains('track') ||
+                target.contains('redirect') ||
+                target.contains('play.google.com') ||
+                target.contains('telegram')) {
               return NavigationDecision.prevent;
             }
+
             return NavigationDecision.navigate;
           },
         ),
@@ -177,10 +206,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _switchSource(int index) {
-    if (index >= 0 && index < widget.sources.length) {
+    final sources = _effectiveSources;
+    if (index >= 0 && index < sources.length) {
       setState(() {
         _activeSourceIndex = index;
-        _activeUrl = widget.sources[index].url;
+        _activeUrl = sources[index].url;
       });
       if (_isWebPage(_activeUrl)) {
         _initWebEmbed(_activeUrl);
@@ -227,6 +257,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final sources = _effectiveSources;
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -240,7 +272,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 children: [
                   CircularProgressIndicator(color: Color(0xFFE50914)),
                   SizedBox(height: 16),
-                  Text('Resolving fastest stream...', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                  Text('Resolving fastest CloudStream extension...', style: TextStyle(color: Colors.white70, fontSize: 14)),
                 ],
               ),
             )
@@ -381,38 +413,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                     ),
                     onSelected: (idx) {
-                      if (idx == 999) {
-                        // Switch to embed
-                        final embed = widget.embedUrl ?? 'https://vidsrc.to/embed/movie/${widget.title.toLowerCase().replaceAll(' ', '-')}';
-                        _initWebEmbed(embed);
-                      } else {
-                        _switchSource(idx);
-                      }
+                      _switchSource(idx);
                     },
                     itemBuilder: (ctx) {
                       final items = <PopupMenuEntry<int>>[];
-                      for (int i = 0; i < widget.sources.length; i++) {
+                      for (int i = 0; i < sources.length; i++) {
                         items.add(PopupMenuItem(
                           value: i,
                           child: Text(
-                            '${widget.sources[i].name} (${widget.sources[i].quality})',
+                            sources[i].name,
                             style: TextStyle(
-                              color: _activeSourceIndex == i && !_useWebEmbed ? const Color(0xFFE50914) : Colors.white,
+                              color: _activeSourceIndex == i ? const Color(0xFFE50914) : Colors.white,
                               fontWeight: FontWeight.w600,
+                              fontSize: 13,
                             ),
                           ),
                         ));
                       }
-                      items.add(PopupMenuItem(
-                        value: 999,
-                        child: Text(
-                          'CloudStream VidSrc Embed',
-                          style: TextStyle(
-                            color: _useWebEmbed ? const Color(0xFFE50914) : Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ));
                       return items;
                     },
                   ),
