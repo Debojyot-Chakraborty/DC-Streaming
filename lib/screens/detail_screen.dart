@@ -405,19 +405,31 @@ class _DetailScreenState extends State<DetailScreen> {
     final sNum = seasonNumber;
     final epNum = ep.episodeNumber;
     final id = widget.item.id;
-    final server1 = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
-    final server2 = 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
-    final server3 = 'https://autoembed.co/tv/imdb/$id-$sNum-$epNum';
-    final server4 = 'https://multiembed.mov/?video_id=$id&s=$sNum&e=$epNum';
-    final server5 = 'https://anyembed.xyz/embed/imdb-tv-$id-$sNum-$epNum';
+    final isAnime = widget.item.type == 'anime';
 
-    final episodeSources = [
-      StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: server1, quality: '1080p'),
-      StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: server2, quality: '1080p'),
-      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: server3, quality: '1080p'),
-      StreamSource(name: 'SuperStream / MultiMovies (Server 4)', url: server4, quality: '720p'),
-      StreamSource(name: 'SmashyStream / AnyEmbed (Server 5)', url: server5, quality: '1080p'),
-    ];
+    final serverAnyEmbed = 'https://anyembed.xyz/embed/imdb-tv-$id-$sNum-$epNum';
+    final serverVidSrc = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
+    final server2Embed = 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
+    final serverAutoEmbed = 'https://autoembed.co/tv/imdb/$id-$sNum-$epNum';
+    final serverMultiEmbed = 'https://multiembed.mov/?video_id=$id&s=$sNum&e=$epNum';
+
+    final episodeSources = isAnime
+        ? [
+            StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
+            StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
+            StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
+            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
+            StreamSource(name: 'SuperStream / MultiMovies (Server 5)', url: serverMultiEmbed, quality: '720p'),
+          ]
+        : [
+            StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: serverVidSrc, quality: '1080p'),
+            StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: serverAnyEmbed, quality: '1080p'),
+            StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
+            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
+            StreamSource(name: 'SuperStream / MultiMovies (Server 5)', url: serverMultiEmbed, quality: '720p'),
+          ];
+
+    final primaryUrl = episodeSources.first.url;
 
     return GestureDetector(
       onTap: () {
@@ -427,8 +439,8 @@ class _DetailScreenState extends State<DetailScreen> {
           MaterialPageRoute(
             builder: (_) => PlayerScreen(
               title: '${widget.item.title} - S$sNum E$epNum: ${ep.title}',
-              streamUrl: server1,
-              embedUrl: server1,
+              streamUrl: primaryUrl,
+              embedUrl: primaryUrl,
               sources: episodeSources,
             ),
           ),
@@ -506,8 +518,44 @@ class _DetailScreenState extends State<DetailScreen> {
     final providerService = context.read<ProviderService>();
     final storage = context.read<StorageService>();
 
-    // Auto-resolve stream URL
-    final url = await providerService.resolveFastestStream(widget.item);
+    final isAnime = widget.item.type == 'anime';
+    final hasSeasons = (_dynamicSeasons != null && _dynamicSeasons!.isNotEmpty) ||
+        (widget.item.seasons != null && widget.item.seasons!.isNotEmpty);
+
+    String? url;
+    List<StreamSource> sources = widget.item.sources;
+
+    if (hasSeasons) {
+      final sList = _dynamicSeasons ?? widget.item.seasons!;
+      final s = sList.first;
+      final ep = s.episodes.isNotEmpty ? s.episodes.first : null;
+      if (ep != null) {
+        final id = widget.item.id;
+        final sNum = s.seasonNumber;
+        final epNum = ep.episodeNumber;
+        final serverAnyEmbed = 'https://anyembed.xyz/embed/imdb-tv-$id-$sNum-$epNum';
+        final serverVidSrc = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
+        final server2Embed = 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
+        final serverAutoEmbed = 'https://autoembed.co/tv/imdb/$id-$sNum-$epNum';
+
+        sources = isAnime
+            ? [
+                StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
+                StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
+                StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
+                StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
+              ]
+            : [
+                StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: serverVidSrc, quality: '1080p'),
+                StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: serverAnyEmbed, quality: '1080p'),
+                StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
+                StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
+              ];
+        url = sources.first.url;
+      }
+    }
+
+    url ??= await providerService.resolveFastestStream(widget.item);
     if (url != null && context.mounted) {
       storage.addToHistory(widget.item);
       Navigator.push(
@@ -515,9 +563,9 @@ class _DetailScreenState extends State<DetailScreen> {
         MaterialPageRoute(
           builder: (_) => PlayerScreen(
             title: widget.item.title,
-            streamUrl: url,
-            embedUrl: widget.item.embedUrl,
-            sources: widget.item.sources,
+            streamUrl: url!,
+            embedUrl: url,
+            sources: sources,
             isLive: widget.item.isLive,
           ),
         ),

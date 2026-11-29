@@ -44,14 +44,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Webview Controller
   WebViewController? _webViewController;
 
+  // CloudStream Controls State
+  bool _showControls = true;
+  Timer? _controlsTimer;
+  bool _isPlaying = true;
+  String _selectedAudioLanguage = 'Auto / Multi';
+
   List<StreamSource> get _effectiveSources {
     if (widget.sources.isNotEmpty) return widget.sources;
     return [
       StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'SuperStream / MultiMovies (Server 4)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
-      StreamSource(name: 'SmashyStream / AnyEmbed (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'SuperStream / MultiMovies (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
     ];
   }
 
@@ -67,11 +73,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.landscapeRight,
     ]);
 
+    // Start auto-hide timer for controls
+    _startControlsTimer();
+
     // Check if URL is an embed webpage or direct video
     if (_isWebPage(_activeUrl)) {
       _initWebEmbed(_activeUrl);
     } else {
       _initNativePlayer();
+    }
+  }
+
+  void _startControlsTimer() {
+    _controlsTimer?.cancel();
+    _controlsTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && _showControls && !_isLoading && _errorMessage == null) {
+        setState(() => _showControls = false);
+      }
+    });
+  }
+
+  void _toggleControls() {
+    setState(() {
+      _showControls = !_showControls;
+    });
+    if (_showControls) {
+      _startControlsTimer();
     }
   }
 
@@ -129,19 +156,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         isLive: widget.isLive,
         allowFullScreen: true,
         allowMuting: true,
-        showControls: true,
-        materialProgressColors: ChewieProgressColors(
-          playedColor: const Color(0xFFE50914),
-          handleColor: const Color(0xFFE50914),
-          bufferedColor: Colors.white24,
-          backgroundColor: Colors.white10,
-        ),
+        showControls: false, // We use our unified CloudStream controls overlay
       );
 
       if (mounted) {
         setState(() {
           _isLoading = false;
+          _isPlaying = true;
         });
+        _startControlsTimer();
       }
     } catch (e) {
       if (mounted) {
@@ -165,14 +188,77 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       _switchSource(nextIdx);
     } else {
-      // Reached end of servers
       if (mounted && _isLoading) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'All streaming servers were tried. Please check back later or try another movie.';
+          _errorMessage = 'All streaming servers were tried. Please check back later.';
         });
       }
     }
+  }
+
+  void _injectPlayerStyles(WebViewController controller) {
+    // Inject CSS to eliminate browser feel: 100% full screen, remove all headers, bars, scrollbars
+    controller.runJavaScript('''
+      (function() {
+        var existing = document.getElementById('dc-player-style');
+        if (!existing) {
+          var style = document.createElement('style');
+          style.id = 'dc-player-style';
+          style.innerHTML = `
+            html, body {
+              margin: 0 !important;
+              padding: 0 !important;
+              width: 100vw !important;
+              height: 100vh !important;
+              overflow: hidden !important;
+              background-color: #000000 !important;
+            }
+            ::-webkit-scrollbar { display: none !important; }
+            #vs-bar, .vs-bar, header, footer, nav, .header, .footer, .banner, .ad, .ad-container, .site-header, .site-footer {
+              display: none !important;
+            }
+            iframe, video, #player_iframe, #root, #app, .player {
+              width: 100vw !important;
+              height: 100vh !important;
+              position: fixed !important;
+              top: 0 !important;
+              left: 0 !important;
+              border: none !important;
+              max-width: 100vw !important;
+              max-height: 100vh !important;
+              background-color: #000000 !important;
+              z-index: 2147483647 !important;
+            }
+          `;
+          document.head.appendChild(style);
+        }
+
+        // Auto-click "One Tap" / "Play" / "Continue" in AnyEmbed so user doesn't wait
+        var autoClicker = setInterval(function() {
+          var btns = document.querySelectorAll('button, [role="button"], .play-btn, .btn-primary, .btn');
+          for (var b of btns) {
+            var txt = (b.innerText || '').toLowerCase();
+            if (txt.includes('one tap') || txt.includes('continue') || txt.includes('play') || txt.includes('watch')) {
+              b.click();
+            }
+          }
+          var v = document.querySelector('video');
+          if (v) {
+            v.style.position = 'fixed';
+            v.style.top = '0';
+            v.style.left = '0';
+            v.style.width = '100vw';
+            v.style.height = '100vh';
+            v.style.zIndex = '2147483647';
+            v.style.objectFit = 'contain';
+            if (v.paused) v.play().catch(function(){});
+          }
+        }, 500);
+
+        setTimeout(function() { clearInterval(autoClicker); }, 15000);
+      })();
+    ''');
   }
 
   void _initWebEmbed(String url) {
@@ -191,35 +277,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) {
-            // Early inject window.open popup suppressor
+            // Popup blocking
             controller.runJavaScript('''
               window.open = function() { return null; };
               window.alert = function() {};
               window.confirm = function() { return true; };
               window.prompt = function() { return null; };
             ''');
+            _injectPlayerStyles(controller);
           },
           onPageFinished: (String url) {
             _failoverTimer?.cancel();
-            // Ad-link click suppressor
-            controller.runJavaScript('''
-              window.open = function() { return null; };
-              window.alert = function() {};
-              document.addEventListener('click', function(e) {
-                var target = e.target;
-                while (target && target.tagName !== 'A' && target !== document.body) {
-                  target = target.parentElement;
-                }
-                if (target && target.tagName === 'A') {
-                  var href = target.getAttribute('href') || '';
-                  if (href.startsWith('intent:') || href.startsWith('market:') || href.includes('play.google.com') || (href.startsWith('http') && !href.includes(window.location.hostname))) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    return false;
-                  }
-                }
-              }, true);
-            ''');
+            _injectPlayerStyles(controller);
+            _startControlsTimer();
           },
           onWebResourceError: (WebResourceError error) {
             if (error.isForMainFrame ?? false) {
@@ -231,7 +301,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onNavigationRequest: (NavigationRequest request) {
             final target = request.url.toLowerCase();
 
-            // 1. Strictly block intent:, market:, play store, app links
+            // 1. Block external intent:, market:, play store, app links
             if (target.startsWith('intent:') ||
                 target.startsWith('market:') ||
                 target.startsWith('android-app:') ||
@@ -243,48 +313,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
               return NavigationDecision.prevent;
             }
 
-            // 2. Block ad trackers, casino, adult, spam popups
-            if (target.contains('doubleclick') ||
-                target.contains('adsterra') ||
-                target.contains('pop') ||
-                target.contains('bet') ||
-                target.contains('casino') ||
-                target.contains('traffic') ||
-                target.contains('redirect') ||
-                target.contains('affiliate') ||
-                target.contains('bonus') ||
-                target.contains('click') ||
-                target.contains('telegram') ||
-                target.contains('track')) {
+            // 2. Block ad trackers, casino, popups
+            if (target.contains('adsterra') ||
+                target.contains('doubleclick') ||
+                target.contains('adnxs') ||
+                target.contains('syndication') ||
+                target.contains('popads') ||
+                target.contains('trafficjunky') ||
+                target.contains('1xbet') ||
+                target.contains('bet365')) {
               return NavigationDecision.prevent;
             }
 
-            // 3. Allow streaming video domains
-            if (target.contains('vidsrc') ||
-                target.contains('2embed') ||
-                target.contains('autoembed') ||
-                target.contains('multiembed') ||
-                target.contains('anyembed') ||
-                target.contains('smashystream') ||
-                target.contains('embed') ||
-                target.contains('stream') ||
-                target.contains('m3u8') ||
-                target.contains('mp4') ||
-                target.contains('googlevideo') ||
-                target.contains('cloudflare') ||
-                target.contains('cdn') ||
-                target.contains('akamai') ||
-                target.startsWith('blob:') ||
-                target.startsWith('data:')) {
+            // 3. Subframes / iframes: ALWAYS allow so audio tracks, media players, and CDNs can load
+            if (!request.isMainFrame) {
               return NavigationDecision.navigate;
             }
 
-            // If main frame navigation to unexpected external domain, prevent
-            if (request.isMainFrame) {
-              return NavigationDecision.prevent;
+            // 4. Main frame: allow navigations within embed and video domains
+            if (target.contains('anyembed') ||
+                target.contains('vidsrc') ||
+                target.contains('2embed') ||
+                target.contains('autoembed') ||
+                target.contains('multiembed') ||
+                target.contains('smashystream') ||
+                target.contains('embed') ||
+                target.contains('stream') ||
+                target.contains('megacloud') ||
+                target.contains('vidcloud') ||
+                target.contains('rapid-cloud')) {
+              return NavigationDecision.navigate;
             }
 
-            return NavigationDecision.navigate;
+            // Prevent top-frame redirects to arbitrary spam sites
+            return NavigationDecision.prevent;
           },
         ),
       )
@@ -300,6 +362,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() {
         _activeSourceIndex = index;
         _activeUrl = sources[index].url;
+        _isLoading = true;
       });
       if (_isWebPage(_activeUrl)) {
         _initWebEmbed(_activeUrl);
@@ -309,13 +372,240 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  void _seekRelative(int seconds) {
+    _startControlsTimer();
+    if (_useWebEmbed && _webViewController != null) {
+      _webViewController!.runJavaScript('''
+        (function() {
+          var v = document.querySelector('video') || (document.querySelector('iframe') && document.querySelector('iframe').contentWindow ? document.querySelector('iframe').contentWindow.document.querySelector('video') : null);
+          if (v) {
+            v.currentTime += $seconds;
+          }
+        })();
+      ''');
+    } else if (_videoPlayerController != null) {
+      final cur = _videoPlayerController!.value.position;
+      final target = cur + Duration(seconds: seconds);
+      _videoPlayerController!.seekTo(target < Duration.zero ? Duration.zero : target);
+    }
+  }
+
+  void _togglePlayPause() {
+    _startControlsTimer();
+    setState(() => _isPlaying = !_isPlaying);
+    if (_useWebEmbed && _webViewController != null) {
+      _webViewController!.runJavaScript('''
+        (function() {
+          var v = document.querySelector('video') || (document.querySelector('iframe') && document.querySelector('iframe').contentWindow ? document.querySelector('iframe').contentWindow.document.querySelector('video') : null);
+          if (v) {
+            if (v.paused) v.play(); else v.pause();
+          }
+        })();
+      ''');
+    } else if (_videoPlayerController != null) {
+      if (_videoPlayerController!.value.isPlaying) {
+        _videoPlayerController!.pause();
+      } else {
+        _videoPlayerController!.play();
+      }
+    }
+  }
+
+  void _selectAudioLanguage(String language) {
+    setState(() {
+      _selectedAudioLanguage = language;
+      _failoverNotice = 'Audio set to: $language';
+    });
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _failoverNotice = null);
+    });
+
+    if (_useWebEmbed && _webViewController != null) {
+      final langLower = language.toLowerCase();
+      _webViewController!.runJavaScript('''
+        (function() {
+          var targetLang = '$langLower';
+          // 1. Try HTML5 audioTracks API
+          var v = document.querySelector('video');
+          if (v && v.audioTracks && v.audioTracks.length > 0) {
+            for (var i = 0; i < v.audioTracks.length; i++) {
+              var track = v.audioTracks[i];
+              var label = (track.label || track.language || '').toLowerCase();
+              if (label.includes(targetLang)) {
+                track.enabled = true;
+              } else {
+                track.enabled = false;
+              }
+            }
+          }
+          // 2. Try clicking language selector buttons in AnyEmbed / 2Embed
+          var btns = document.querySelectorAll('button, a, option, [data-lang], .audio-track, .lang-item');
+          for (var b of btns) {
+            var txt = (b.innerText || b.getAttribute('data-lang') || '').toLowerCase();
+            if (txt.includes(targetLang)) {
+              b.click();
+              break;
+            }
+          }
+        })();
+      ''');
+    }
+  }
+
+  void _showAudioLanguagePicker() {
+    _startControlsTimer();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        final options = [
+          {'title': 'Hindi (Dubbed / Audio)', 'flag': '🇮🇳', 'code': 'hindi'},
+          {'title': 'Japanese (Original Audio / Sub)', 'flag': '🇯🇵', 'code': 'japanese'},
+          {'title': 'English (Original / Dubbed)', 'flag': '🇬🇧', 'code': 'english'},
+          {'title': 'Bengali (Audio / Dub)', 'flag': '🇧🇩', 'code': 'bengali'},
+          {'title': 'Auto / Multi-Audio', 'flag': '🌐', 'code': 'multi'},
+        ];
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.volume_up, color: Color(0xFFE50914), size: 20),
+                    SizedBox(width: 8),
+                    Text(
+                      'Select Audio Language',
+                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white12),
+              ...options.map((opt) {
+                final isSelected = _selectedAudioLanguage.toLowerCase().contains(opt['code']!);
+                return ListTile(
+                  leading: Text(opt['flag']!, style: const TextStyle(fontSize: 22)),
+                  title: Text(
+                    opt['title']!,
+                    style: TextStyle(
+                      color: isSelected ? const Color(0xFFE50914) : Colors.white,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                  trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914)) : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _selectAudioLanguage(opt['title']!);
+                  },
+                );
+              }),
+              const SizedBox(height: 12),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _showServerPicker() {
+    _startControlsTimer();
+    final sources = _effectiveSources;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.dns, color: Color(0xFFE50914), size: 20),
+                    SizedBox(width: 8),
+                    Text(
+                      'Streaming Servers (Multi-Extension)',
+                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white12),
+              ...List.generate(sources.length, (i) {
+                final isSelected = _activeSourceIndex == i;
+                return ListTile(
+                  leading: Icon(
+                    Icons.play_circle_fill,
+                    color: isSelected ? const Color(0xFFE50914) : Colors.white38,
+                  ),
+                  title: Text(
+                    sources[i].name,
+                    style: TextStyle(
+                      color: isSelected ? const Color(0xFFE50914) : Colors.white,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'High Speed 1080p | Auto-Failover Backup',
+                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11),
+                  ),
+                  trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914)) : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _switchSource(i);
+                  },
+                );
+              }),
+              const SizedBox(height: 12),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _toggleFillScreen() {
+    _startControlsTimer();
     setState(() {
       _isFillScreen = !_isFillScreen;
     });
+    final fitMode = _isFillScreen ? 'cover' : 'contain';
+    if (_useWebEmbed && _webViewController != null) {
+      _webViewController!.runJavaScript('''
+        (function() {
+          var v = document.querySelector('video') || document.querySelector('iframe');
+          if (v) {
+            v.style.objectFit = '$fitMode';
+          }
+        })();
+      ''');
+    }
   }
 
   void _toggleOrientation() {
+    _startControlsTimer();
     final orientation = MediaQuery.of(context).orientation;
     if (orientation == Orientation.landscape) {
       SystemChrome.setPreferredOrientations([
@@ -332,6 +622,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _failoverTimer?.cancel();
+    _controlsTimer?.cancel();
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
@@ -351,218 +642,324 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 1. VIDEO LAYER (Native or Web Embed)
-          if (_isLoading)
-            const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: Color(0xFFE50914)),
-                  SizedBox(height: 16),
-                  Text('Resolving fastest CloudStream extension...', style: TextStyle(color: Colors.white70, fontSize: 14)),
-                ],
-              ),
-            )
-          else if (_useWebEmbed && _webViewController != null)
-            SafeArea(
-              child: WebViewWidget(controller: _webViewController!),
-            )
-          else if (_chewieController != null)
-            Center(
-              child: _isFillScreen
-                  ? SizedBox.expand(
-                      child: FittedBox(
-                        fit: BoxFit.cover,
-                        child: SizedBox(
-                          width: _videoPlayerController!.value.size.width > 0
-                              ? _videoPlayerController!.value.size.width
-                              : 1920,
-                          height: _videoPlayerController!.value.size.height > 0
-                              ? _videoPlayerController!.value.size.height
-                              : 1080,
-                          child: Chewie(controller: _chewieController!),
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleControls,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 1. VIDEO LAYER (Pure Full Screen, 0 browser padding)
+            if (_isLoading)
+              const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(color: Color(0xFFE50914)),
+                    SizedBox(height: 16),
+                    Text('Resolving fastest CloudStream extension...', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                  ],
+                ),
+              )
+            else if (_useWebEmbed && _webViewController != null)
+              Positioned.fill(
+                child: WebViewWidget(controller: _webViewController!),
+              )
+            else if (_chewieController != null)
+              Center(
+                child: _isFillScreen
+                    ? SizedBox.expand(
+                        child: FittedBox(
+                          fit: BoxFit.cover,
+                          child: SizedBox(
+                            width: _videoPlayerController!.value.size.width > 0
+                                ? _videoPlayerController!.value.size.width
+                                : 1920,
+                            height: _videoPlayerController!.value.size.height > 0
+                                ? _videoPlayerController!.value.size.height
+                                : 1080,
+                            child: Chewie(controller: _chewieController!),
+                          ),
                         ),
-                      ),
-                    )
-                  : Chewie(controller: _chewieController!),
-            )
-          else if (_errorMessage != null)
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
-                  const SizedBox(height: 12),
-                  Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => Navigator.pop(context),
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-                    child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
-                  ),
-                ],
+                      )
+                    : Chewie(controller: _chewieController!),
+              )
+            else if (_errorMessage != null)
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
+                    const SizedBox(height: 12),
+                    Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+                      child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
-          // Failover notification badge
-          if (_failoverNotice != null)
-            Positioned(
-              top: 70,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xE6E50914),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 2)),
-                    ],
+            // Failover notification badge
+            if (_failoverNotice != null)
+              Positioned(
+                top: 70,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xE6E50914),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 2)),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          _failoverNotice!,
+                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        _failoverNotice!,
-                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                      ),
-                    ],
+                ),
+              ),
+
+            // 2. UNIFIED CLOUDSTREAM CONTROLS OVERLAY (Fades out after 4s)
+            AnimatedOpacity(
+              opacity: _showControls ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 300),
+              child: IgnorePointer(
+                ignoring: !_showControls,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xB3000000),
+                        Colors.transparent,
+                        Color(0xB3000000),
+                      ],
+                      stops: [0.0, 0.5, 1.0],
+                    ),
+                  ),
+                  child: SafeArea(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        // Top Bar: Back, Title, Fill, Rotate
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          child: Row(
+                            children: [
+                              GestureDetector(
+                                onTap: () => Navigator.pop(context),
+                                child: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.black54,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    shadows: [Shadow(color: Colors.black, blurRadius: 6)],
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: _toggleFillScreen,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        _isFillScreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                                        color: Colors.white,
+                                        size: 16,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _isFillScreen ? 'FIT' : 'FILL',
+                                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: _toggleOrientation,
+                                child: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.black54,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.screen_rotation, color: Colors.white, size: 18),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Center Controls: Rewind 10s, Play/Pause, Forward 10s
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            GestureDetector(
+                              onTap: () => _seekRelative(-10),
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: const BoxDecoration(
+                                  color: Colors.black45,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.replay_10, color: Colors.white, size: 36),
+                              ),
+                            ),
+                            const SizedBox(width: 36),
+                            GestureDetector(
+                              onTap: _togglePlayPause,
+                              child: Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFE50914),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  _isPlaying ? Icons.pause : Icons.play_arrow,
+                                  color: Colors.white,
+                                  size: 42,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 36),
+                            GestureDetector(
+                              onTap: () => _seekRelative(10),
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: const BoxDecoration(
+                                  color: Colors.black45,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.forward_10, color: Colors.white, size: 36),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        // Bottom Bar: Servers Picker & Audio/Language Selector
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              // Servers button
+                              GestureDetector(
+                                onTap: _showServerPicker,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: Colors.white24),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.dns, color: Color(0xFFE50914), size: 16),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Server: ${sources[_activeSourceIndex].name.split(' ').first}',
+                                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                              // Audio / Language selector
+                              GestureDetector(
+                                onTap: _showAudioLanguagePicker,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFE50914),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.volume_up, color: Colors.white, size: 16),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        _selectedAudioLanguage.split(' ').first,
+                                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                              // Quick Next Server
+                              if (sources.length > 1)
+                                GestureDetector(
+                                  onTap: () {
+                                    final next = (_activeSourceIndex + 1) % sources.length;
+                                    _switchSource(next);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(color: Colors.white24),
+                                    ),
+                                    child: const Row(
+                                      children: [
+                                        Icon(Icons.skip_next, color: Colors.white, size: 16),
+                                        SizedBox(width: 4),
+                                        Text('Next Server', style: TextStyle(color: Colors.white, fontSize: 11)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-
-          // 2. TOP BAR CONTROLS OVERLAY
-          Positioned(
-            top: 12,
-            left: 12,
-            right: 12,
-            child: SafeArea(
-              child: Row(
-                children: [
-                  // Back button
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: const BoxDecoration(
-                        color: Colors.black54,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-
-                  // Title
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        shadows: [Shadow(color: Colors.black, blurRadius: 6)],
-                      ),
-                    ),
-                  ),
-
-                  // Fill / Fit Aspect Ratio Toggle
-                  GestureDetector(
-                    onTap: _toggleFillScreen,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _isFillScreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                            color: Colors.white,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            _isFillScreen ? 'FIT' : 'FILL',
-                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // Orientation switch
-                  GestureDetector(
-                    onTap: _toggleOrientation,
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: const BoxDecoration(
-                        color: Colors.black54,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.screen_rotation, color: Colors.white, size: 18),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // Server Selector Popup
-                  PopupMenuButton<int>(
-                    color: const Color(0xFF262626),
-                    icon: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE50914),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.dns, color: Colors.white, size: 14),
-                          SizedBox(width: 4),
-                          Text('Servers', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                    ),
-                    onSelected: (idx) {
-                      _switchSource(idx);
-                    },
-                    itemBuilder: (ctx) {
-                      final items = <PopupMenuEntry<int>>[];
-                      for (int i = 0; i < sources.length; i++) {
-                        items.add(PopupMenuItem(
-                          value: i,
-                          child: Text(
-                            sources[i].name,
-                            style: TextStyle(
-                              color: _activeSourceIndex == i ? const Color(0xFFE50914) : Colors.white,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ));
-                      }
-                      return items;
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -262,7 +262,8 @@ class ProviderService extends ChangeNotifier {
     final localMatches = search(q, category: category, language: language);
     final Map<String, ContentItem> deduplicated = {};
     for (final item in localMatches) {
-      deduplicated[item.deduplicationKey] = item;
+      final norm = item.title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+      deduplicated['${norm}_${item.type}'] = item;
     }
 
     // 2. Query Cinemeta search APIs for movies, series, and animation concurrently
@@ -289,6 +290,24 @@ class ProviderService extends ChangeNotifier {
             final title = m['name'] as String? ?? '';
             if (id.isEmpty || title.isEmpty) continue;
 
+            final tLower = title.toLowerCase();
+            // Filter out junk trailers, teasers, and promo clips
+            if (tLower.contains('trailer') ||
+                tLower.contains('teaser') ||
+                tLower.contains('sample') ||
+                tLower.contains('promo') ||
+                tLower.contains('interview') ||
+                tLower.contains('fan made')) {
+              continue;
+            }
+
+            final year = int.tryParse(m['year']?.toString() ?? '') ??
+                (int.tryParse(m['releaseInfo']?.toString() ?? '') ?? 2024);
+            final rating = (m['imdbRating'] as num?)?.toDouble() ?? 8.0;
+
+            // Discard unreleased/obsolete dead entries (older than 1980 with no rating)
+            if (year < 1980 && rating < 7.5) continue;
+
             final gList = (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? [];
             final rawType = m['type'] as String? ?? 'movie';
             final isAnime = gList.any((g) => g.toLowerCase().contains('anim')) || rawType == 'anime';
@@ -300,14 +319,24 @@ class ProviderService extends ChangeNotifier {
               poster: 'https://images.metahub.space/poster/medium/$id/img',
               backdrop: 'https://images.metahub.space/background/medium/$id/img',
               overview: m['description'] ?? 'Stream $title in Full HD on DC.',
-              rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.0,
-              year: int.tryParse(m['year']?.toString() ?? '') ?? (int.tryParse(m['releaseInfo']?.toString() ?? '') ?? 2024),
+              rating: rating,
+              year: year,
               type: resolvedType,
               genres: gList.isNotEmpty ? gList : [resolvedType],
               language: 'Multi',
             );
-            if (!deduplicated.containsKey(item.deduplicationKey)) {
-              deduplicated[item.deduplicationKey] = item;
+
+            // Smart collapse duplicate entries: keep the highest rated / definitive version
+            final normTitle = title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+            final groupKey = '${normTitle}_$resolvedType';
+            if (deduplicated.containsKey(groupKey)) {
+              final existing = deduplicated[groupKey]!;
+              if (rating > (existing.rating ?? 0) ||
+                  (rating == (existing.rating ?? 0) && year > (existing.year ?? 0))) {
+                deduplicated[groupKey] = item;
+              }
+            } else {
+              deduplicated[groupKey] = item;
             }
           }
         }
