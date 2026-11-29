@@ -222,7 +222,10 @@ class ProviderService extends ChangeNotifier {
         title.toLowerCase().contains('dragon ball') ||
         title.toLowerCase().contains('piece');
 
-    final effectiveSources = isAnime
+    final bool isIndian = language == 'Hindi' || language == 'Bengali';
+    final bool isPrioritizeIndianOrAnime = isAnime || isIndian;
+
+    final effectiveSources = isPrioritizeIndianOrAnime
         ? [
             StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: server5, quality: '1080p'),
             StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: server4, quality: '1080p'),
@@ -231,8 +234,8 @@ class ProviderService extends ChangeNotifier {
             StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: server3, quality: '720p'),
           ]
         : [
-            StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: server1, quality: '1080p'),
-            StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: server5, quality: '1080p'),
+            StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: server5, quality: '1080p'),
+            StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: server1, quality: '1080p'),
             StreamSource(name: 'SuperStream / MultiMovies (Server 3 - Hindi/Multi)', url: server4, quality: '1080p'),
             StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2, quality: '1080p'),
             StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: server3, quality: '720p'),

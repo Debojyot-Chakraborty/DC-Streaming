@@ -816,8 +816,8 @@ class _DetailScreenState extends State<DetailScreen> {
             StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
           ]
         : [
-            StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: serverVidSrc, quality: '1080p'),
-            StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: serverAnyEmbed, quality: '1080p'),
+            StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
+            StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
             StreamSource(name: 'SuperStream / MultiMovies (Server 3 - Hindi/Multi)', url: serverMultiEmbed, quality: '1080p'),
             StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2Embed, quality: '1080p'),
             StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
@@ -955,8 +955,8 @@ class _DetailScreenState extends State<DetailScreen> {
                 StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
               ]
             : [
-                StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: serverVidSrc, quality: '1080p'),
-                StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: serverAnyEmbed, quality: '1080p'),
+                StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
+                StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
                 StreamSource(name: 'SuperStream / MultiMovies (Server 3 - Hindi/Multi)', url: serverMultiEmbed, quality: '1080p'),
                 StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2Embed, quality: '1080p'),
                 StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
