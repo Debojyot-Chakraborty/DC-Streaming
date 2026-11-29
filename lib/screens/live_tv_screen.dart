@@ -97,6 +97,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                         if (item.posterUrl != null && item.posterUrl!.isNotEmpty)
                           CachedNetworkImage(
                             imageUrl: item.posterUrl!,
+                            httpHeaders: const {
+                              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                            },
                             fit: BoxFit.cover,
                             errorWidget: (_, __, ___) => _buildChannelPlaceholder(item),
                           )

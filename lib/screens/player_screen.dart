@@ -62,10 +62,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   bool _isWebPage(String url) {
-    return url.contains('vidsrc') ||
+    return url.contains('vidlink') ||
+        url.contains('vidsrc') ||
         url.contains('embed') ||
         url.contains('superembed') ||
         url.contains('autoembed') ||
+        url.contains('smashy') ||
         url.contains('youtube.com') ||
         url.contains('.html') ||
         (!url.contains('.m3u8') && !url.contains('.mp4') && !url.contains('.mkv') && !url.contains('.webm'));
@@ -149,7 +151,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         NavigationDelegate(
           onNavigationRequest: (NavigationRequest request) {
             // Block external ad popups and redirects!
-            if (request.url.contains('vidsrc') ||
+            if (request.url.contains('vidlink') ||
+                request.url.contains('vidsrc') ||
                 request.url.contains('embed') ||
                 request.url.contains('autoembed') ||
                 request.url.contains('stream') ||

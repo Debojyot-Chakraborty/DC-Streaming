@@ -33,6 +33,9 @@ class NetflixHero extends StatelessWidget {
           if (item.backdropUrl != null || item.posterUrl != null)
             CachedNetworkImage(
               imageUrl: item.backdropUrl ?? item.posterUrl!,
+              httpHeaders: const {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              },
               fit: BoxFit.cover,
               errorWidget: (_, __, ___) => Container(color: const Color(0xFF1F1F1F)),
             )

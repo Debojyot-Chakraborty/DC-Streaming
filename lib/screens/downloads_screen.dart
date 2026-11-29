@@ -85,6 +85,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> with SingleTickerProv
                           child: item.posterUrl != null
                               ? CachedNetworkImage(
                                   imageUrl: item.posterUrl!,
+                                  httpHeaders: const {
+                                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                                  },
                                   width: 60,
                                   height: 80,
                                   fit: BoxFit.cover,

@@ -57,6 +57,9 @@ class _DetailScreenState extends State<DetailScreen> {
                   if (widget.item.backdropUrl != null || widget.item.posterUrl != null)
                     CachedNetworkImage(
                       imageUrl: widget.item.backdropUrl ?? widget.item.posterUrl!,
+                      httpHeaders: const {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                      },
                       fit: BoxFit.cover,
                       errorWidget: (_, __, ___) => Container(color: const Color(0xFF262626)),
                     )

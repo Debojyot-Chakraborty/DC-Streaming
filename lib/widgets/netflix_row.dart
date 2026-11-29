@@ -71,6 +71,9 @@ class NetflixRow extends StatelessWidget {
             if (item.posterUrl != null && item.posterUrl!.isNotEmpty)
               CachedNetworkImage(
                 imageUrl: item.posterUrl!,
+                httpHeaders: const {
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                },
                 fit: BoxFit.cover,
                 errorWidget: (_, __, ___) => _buildFallback(item),
               )
@@ -142,6 +145,9 @@ class NetflixRow extends StatelessWidget {
                 child: item.posterUrl != null && item.posterUrl!.isNotEmpty
                     ? CachedNetworkImage(
                         imageUrl: item.posterUrl!,
+                        httpHeaders: const {
+                          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                        },
                         fit: BoxFit.cover,
                         errorWidget: (_, __, ___) => _buildFallback(item),
                       )
@@ -156,20 +162,33 @@ class NetflixRow extends StatelessWidget {
 
   Widget _buildFallback(ContentItem item) {
     return Container(
-      color: const Color(0xFF262626),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF2A2A2A), Color(0xFF141414)],
+        ),
+      ),
       padding: const EdgeInsets.all(8),
       alignment: Alignment.center,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 30),
-          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: const BoxDecoration(
+              color: Color(0xFFE50914),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.play_arrow, color: Colors.white, size: 20),
+          ),
+          const SizedBox(height: 8),
           Text(
             item.title,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold),
+            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
           ),
         ],
       ),

@@ -39,8 +39,25 @@ class _HomeScreenState extends State<HomeScreen> {
     final music = providerService.allMusic;
     final liveTv = providerService.allLiveTv;
 
-    // Featured hero item
-    final heroItem = series.isNotEmpty ? series.first : (movies.isNotEmpty ? movies.first : null);
+    // Active hero item matching current category filter
+    ContentItem? activeHero;
+    if (_activeFilter == 'All') {
+      activeHero = series.isNotEmpty ? series.first : (movies.isNotEmpty ? movies.first : null);
+    } else if (_activeFilter == 'TV Shows') {
+      activeHero = series.isNotEmpty ? series.first : null;
+    } else if (_activeFilter == 'Movies') {
+      activeHero = movies.isNotEmpty ? movies.first : null;
+    } else if (_activeFilter == 'Anime') {
+      activeHero = anime.isNotEmpty ? anime.first : null;
+    } else if (_activeFilter == 'Sports') {
+      activeHero = sports.isNotEmpty ? sports.first : null;
+    } else if (_activeFilter == 'Music') {
+      activeHero = music.isNotEmpty ? music.first : null;
+    } else if (_activeFilter == 'Bengali') {
+      activeHero = movies.where((m) => m.language == 'Bengali').firstOrNull ?? (movies.isNotEmpty ? movies.first : null);
+    } else if (_activeFilter == 'Hindi') {
+      activeHero = series.where((m) => m.language == 'Hindi').firstOrNull ?? (series.isNotEmpty ? series.first : null);
+    }
 
     return Scaffold(
       backgroundColor: const Color(0xFF141414),
@@ -100,15 +117,17 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: EdgeInsets.zero,
           physics: const BouncingScrollPhysics(),
           children: [
-            // Netflix Hero Banner
-            if (heroItem != null && _activeFilter == 'All')
+            // Netflix Hero Banner (for any selected filter)
+            if (activeHero != null)
               NetflixHero(
-                item: heroItem,
-                isSaved: storage.isInWatchlist(heroItem.id),
-                onPlay: () => _playItem(context, heroItem),
-                onInfo: () => _openDetails(context, heroItem),
-                onMyList: () => storage.toggleWatchlist(heroItem),
-              ),
+                item: activeHero,
+                isSaved: storage.isInWatchlist(activeHero.id),
+                onPlay: () => _playItem(context, activeHero!),
+                onInfo: () => _openDetails(context, activeHero!),
+                onMyList: () => storage.toggleWatchlist(activeHero!),
+              )
+            else
+              SizedBox(height: MediaQuery.of(context).padding.top + kToolbarHeight + 16),
 
             // Continue Watching
             if (storage.history.isNotEmpty && _activeFilter == 'All')

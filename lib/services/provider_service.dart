@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../models/content_model.dart';
 import 'm3u_service.dart';
@@ -26,40 +28,183 @@ class ProviderService extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    _loadPrebuiltContent();
+    // 1. Load curated Indian & Bengali content
+    _loadCuratedIndianContent();
+
+    // 2. Fetch live Cinemeta Top Movies & Series & Anime
+    await _fetchCinemetaContent();
+
+    // 3. Fetch live TV & sports channels
     await _fetchLiveChannels();
 
     _isLoading = false;
     notifyListeners();
   }
 
-  void _loadPrebuiltContent() {
+  void _loadCuratedIndianContent() {
     _allMovies.clear();
     _allSeries.clear();
     _allAnime.clear();
     _allSports.clear();
     _allMusic.clear();
 
-    final prebuilt = _getMassiveCatalog();
-    for (final item in prebuilt) {
-      switch (item.type) {
-        case 'movie':
-          _allMovies.add(item);
-          break;
-        case 'series':
-          _allSeries.add(item);
-          break;
-        case 'anime':
-          _allAnime.add(item);
-          break;
-        case 'sports':
-          _allSports.add(item);
-          break;
-        case 'music':
-          _allMusic.add(item);
-          break;
+    final indianList = _getCuratedIndianList();
+    for (final item in indianList) {
+      if (item.type == 'movie') {
+        _allMovies.add(item);
+      } else if (item.type == 'series') {
+        _allSeries.add(item);
+      } else if (item.type == 'anime') {
+        _allAnime.add(item);
       }
     }
+  }
+
+  Future<void> _fetchCinemetaContent() async {
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 5);
+
+    // Fetch Top Movies
+    try {
+      final req = await client.getUrl(Uri.parse('https://v3-cinemeta.strem.io/catalog/movie/top.json'));
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      final body = await resp.transform(utf8.decoder).join();
+      final data = jsonDecode(body);
+      final metas = data['metas'] as List? ?? [];
+      for (final m in metas) {
+        final id = m['id'] as String? ?? '';
+        final title = m['name'] as String? ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = 'https://images.metahub.space/poster/medium/$id/img';
+        final backdrop = 'https://images.metahub.space/background/medium/$id/img';
+        final item = ContentItem(
+          id: id,
+          title: title,
+          posterUrl: poster,
+          backdropUrl: backdrop,
+          overview: m['description'] ?? 'Watch $title in Full HD without ads on DC.',
+          rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.0,
+          year: int.tryParse(m['year']?.toString() ?? '') ?? 2024,
+          type: 'movie',
+          genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Action', 'Thriller'],
+          language: 'English',
+          streamUrl: 'https://vidlink.pro/movie/$id',
+          embedUrl: 'https://vidlink.pro/movie/$id',
+          sources: [
+            StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/movie/$id', quality: '1080p'),
+            StreamSource(name: 'VidSrc CC', url: 'https://vidsrc.cc/v2/embed/movie/$id', quality: '1080p'),
+            StreamSource(name: 'SmashyStream', url: 'https://player.smashy.stream/movie/$id', quality: '720p'),
+          ],
+        );
+        if (!_allMovies.any((e) => e.id == item.id)) {
+          _allMovies.add(item);
+        }
+      }
+    } catch (_) {}
+
+    // Fetch Top Series
+    try {
+      final req = await client.getUrl(Uri.parse('https://v3-cinemeta.strem.io/catalog/series/top.json'));
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      final body = await resp.transform(utf8.decoder).join();
+      final data = jsonDecode(body);
+      final metas = data['metas'] as List? ?? [];
+      for (final m in metas) {
+        final id = m['id'] as String? ?? '';
+        final title = m['name'] as String? ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = 'https://images.metahub.space/poster/medium/$id/img';
+        final backdrop = 'https://images.metahub.space/background/medium/$id/img';
+        final item = ContentItem(
+          id: id,
+          title: title,
+          posterUrl: poster,
+          backdropUrl: backdrop,
+          overview: m['description'] ?? 'Stream all episodes of $title on DC.',
+          rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.5,
+          year: int.tryParse(m['year']?.toString() ?? '') ?? 2024,
+          type: 'series',
+          genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Drama', 'Mystery'],
+          language: 'English',
+          streamUrl: 'https://vidlink.pro/tv/$id/1/1',
+          embedUrl: 'https://vidlink.pro/tv/$id/1/1',
+          sources: [
+            StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/tv/$id/1/1', quality: '1080p'),
+            StreamSource(name: 'VidSrc CC', url: 'https://vidsrc.cc/v2/embed/tv/$id/1/1', quality: '1080p'),
+          ],
+          seasons: [
+            Season(
+              seasonNumber: 1,
+              name: 'Season 1',
+              episodes: List.generate(
+                8,
+                (i) => Episode(
+                  episodeNumber: i + 1,
+                  title: 'Episode ${i + 1}',
+                  overview: 'Episode ${i + 1} of $title',
+                  streamUrl: 'https://vidlink.pro/tv/$id/1/${i + 1}',
+                ),
+              ),
+            ),
+          ],
+        );
+        if (!_allSeries.any((e) => e.id == item.id)) {
+          _allSeries.add(item);
+        }
+      }
+    } catch (_) {}
+
+    // Fetch Anime (Animation genre)
+    try {
+      final req = await client.getUrl(Uri.parse('https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json'));
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      final body = await resp.transform(utf8.decoder).join();
+      final data = jsonDecode(body);
+      final metas = data['metas'] as List? ?? [];
+      for (final m in metas) {
+        final id = m['id'] as String? ?? '';
+        final title = m['name'] as String? ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = 'https://images.metahub.space/poster/medium/$id/img';
+        final backdrop = 'https://images.metahub.space/background/medium/$id/img';
+        final item = ContentItem(
+          id: id,
+          title: title,
+          posterUrl: poster,
+          backdropUrl: backdrop,
+          overview: m['description'] ?? 'Watch $title in Sub & Dub on DC Anime.',
+          rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.7,
+          year: int.tryParse(m['year']?.toString() ?? '') ?? 2023,
+          type: 'anime',
+          genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Anime', 'Animation', 'Action'],
+          language: 'Japanese',
+          streamUrl: 'https://vidlink.pro/tv/$id/1/1',
+          embedUrl: 'https://vidlink.pro/tv/$id/1/1',
+          sources: [
+            StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/$id/1/1', quality: '1080p'),
+            StreamSource(name: 'VidSrc CC', url: 'https://vidsrc.cc/v2/embed/tv/$id/1/1', quality: '1080p'),
+          ],
+          seasons: [
+            Season(
+              seasonNumber: 1,
+              name: 'Season 1',
+              episodes: List.generate(
+                12,
+                (i) => Episode(
+                  episodeNumber: i + 1,
+                  title: 'Episode ${i + 1}',
+                  overview: 'Episode ${i + 1} of $title',
+                  streamUrl: 'https://vidlink.pro/tv/$id/1/${i + 1}',
+                ),
+              ),
+            ),
+          ],
+        );
+        if (!_allAnime.any((e) => e.id == item.id)) {
+          _allAnime.add(item);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _fetchLiveChannels() async {
@@ -76,6 +221,10 @@ class ProviderService extends ChangeNotifier {
         'https://iptv-org.github.io/iptv/categories/music.m3u',
         defaultCategory: 'Music',
       );
+
+      _allLiveTv.clear();
+      _allSports.clear();
+      _allMusic.clear();
 
       _allLiveTv.addAll(inChannels.take(80));
       _allSports.addAll(sportsChannels.take(60));
@@ -142,376 +291,429 @@ class ProviderService extends ChangeNotifier {
     if (item.sources.isNotEmpty) {
       return item.sources.first.url;
     }
-    // High-availability working fallback
-    return 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
+    if (item.id.startsWith('tt')) {
+      if (item.type == 'movie') {
+        return 'https://vidlink.pro/movie/${item.id}';
+      } else {
+        return 'https://vidlink.pro/tv/${item.id}/1/1';
+      }
+    }
+    return item.embedUrl ?? 'https://vidlink.pro/movie/tt0848228';
   }
 
-  /// Massive Curated Catalog (100+ titles)
-  List<ContentItem> _getMassiveCatalog() {
+  /// Curated Indian & Bengali Blockbusters with 100% Metahub CDN posters & VidLink streams
+  List<ContentItem> _getCuratedIndianList() {
     return [
-      // ==================== WEB SERIES ====================
+      // ==================== BENGALI BLOCKBUSTERS ====================
       ContentItem(
-        id: 'dhindora_2021',
+        id: 'tt3413988',
+        title: 'Chander Pahar (চাঁদের পাহাড়)',
+        type: 'movie',
+        year: 2013,
+        rating: 7.2,
+        language: 'Bengali',
+        genres: ['Action', 'Adventure'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt3413988/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt3413988/img',
+        overview: 'Shankar embarks on a dangerous adventure through African wilderness in search of legendary diamond mines of the Mountains of the Moon.',
+        streamUrl: 'https://vidlink.pro/movie/tt3413988',
+        embedUrl: 'https://vidlink.pro/movie/tt3413988',
+        sources: [
+          StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/movie/tt3413988', quality: '1080p'),
+          StreamSource(name: 'VidSrc Mirror', url: 'https://vidsrc.cc/v2/embed/movie/tt3413988', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt6195256',
+        title: 'Amazon Obhijaan (আমাজন অভিযান)',
+        type: 'movie',
+        year: 2017,
+        rating: 6.8,
+        language: 'Bengali',
+        genres: ['Action', 'Adventure'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt6195256/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt6195256/img',
+        overview: 'Shankar travels to South America in search of the mythical golden city of El Dorado in the Amazon rainforest.',
+        streamUrl: 'https://vidlink.pro/movie/tt6195256',
+        embedUrl: 'https://vidlink.pro/movie/tt6195256',
+        sources: [
+          StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/movie/tt6195256', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt2083955',
+        title: 'Baishe Srabon (বাইশে শ্রাবণ)',
+        type: 'movie',
+        year: 2011,
+        rating: 8.5,
+        language: 'Bengali',
+        genres: ['Crime', 'Mystery', 'Thriller'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt2083955/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt2083955/img',
+        overview: 'Two police officers—one suspended, one active—team up to catch a serial killer who leaves lines of Bengali poetry after each murder.',
+        streamUrl: 'https://vidlink.pro/movie/tt2083955',
+        embedUrl: 'https://vidlink.pro/movie/tt2083955',
+        sources: [
+          StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/movie/tt2083955', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt11559876',
+        title: 'Dwitiyo Purush (দ্বিতীয় পুরুষ)',
+        type: 'movie',
+        year: 2020,
+        rating: 7.4,
+        language: 'Bengali',
+        genres: ['Crime', 'Drama', 'Mystery'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt11559876/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt11559876/img',
+        overview: 'Police officer Abhijit Pakrashi must hunt down Khoka, a notorious underworld gang leader seeking vengeance in Chinatown.',
+        streamUrl: 'https://vidlink.pro/movie/tt11559876',
+        embedUrl: 'https://vidlink.pro/movie/tt11559876',
+        sources: [
+          StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/movie/tt11559876', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt1691901',
+        title: 'Byomkesh Bakshi (ব্যোমকেশ বক্সী)',
+        type: 'movie',
+        year: 2010,
+        rating: 7.7,
+        language: 'Bengali',
+        genres: ['Mystery', 'Thriller'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt1691901/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt1691901/img',
+        overview: 'The iconic sleuth Byomkesh Bakshi uncovers a complex conspiracy of murder and deceit in colonial Bengal.',
+        streamUrl: 'https://vidlink.pro/movie/tt1691901',
+        embedUrl: 'https://vidlink.pro/movie/tt1691901',
+        sources: [
+          StreamSource(name: 'VidLink Fast HD', url: 'https://vidlink.pro/movie/tt1691901', quality: '1080p'),
+        ],
+      ),
+
+      // ==================== HINDI WEB SERIES ====================
+      ContentItem(
+        id: 'tt14650074',
         title: 'Dhindora',
         type: 'series',
         year: 2021,
         rating: 8.9,
         language: 'Hindi',
         genres: ['Comedy', 'Drama'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BNjAzY2FhYWYtOGU5MC00MTRlLWExNDItM2Y1MDcwMjJkMjYwXkEyXkFqcGc@._V1_FMjpg_UX1000_.jpg',
-        backdropUrl: 'https://images.indianexpress.com/2021/10/dhindora-bhuvan-bam.jpg',
+        posterUrl: 'https://images.metahub.space/poster/medium/tt14650074/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt14650074/img',
         overview: 'Bhuvan’s ordinary life turns upside down when his father wins a 100 Crore lottery ticket, setting off hilarious neighborhood chaos.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+        streamUrl: 'https://vidlink.pro/tv/tt14650074/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt14650074/1/1',
         sources: [
-          StreamSource(name: 'VidSrc Fast HD', url: 'https://vidsrc.to/embed/tv/tt15682856/1/1', quality: '1080p'),
-          StreamSource(name: 'SuperEmbed HD', url: 'https://superembed.stream/embed/tv/tt15682856/1/1', quality: '1080p'),
-          StreamSource(name: 'Direct Mirror', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4', quality: '720p'),
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/tv/tt14650074/1/1', quality: '1080p'),
+          StreamSource(name: 'VidSrc Fast', url: 'https://vidsrc.cc/v2/embed/tv/tt14650074/1/1', quality: '1080p'),
         ],
         seasons: [
           Season(
             seasonNumber: 1,
             name: 'Season 1',
             episodes: [
-              Episode(episodeNumber: 1, title: 'Episode 1: Lag Gayi', overview: 'The lottery ticket is revealed and chaos begins.', streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'),
-              Episode(episodeNumber: 2, title: 'Episode 2: Bass Kar Bass', overview: 'Relatives and neighbors plot their cuts.', streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4'),
-              Episode(episodeNumber: 3, title: 'Episode 3: Nano Chadh Gaya', overview: 'A frantic search for the missing slip begins.', streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'),
-              Episode(episodeNumber: 4, title: 'Episode 4: Saste Me Lelo', overview: 'The situation spirals into sheer madness.', streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4'),
+              Episode(episodeNumber: 1, title: 'Lag Gayi', overview: 'The lottery ticket is revealed and chaos begins.', streamUrl: 'https://vidlink.pro/tv/tt14650074/1/1'),
+              Episode(episodeNumber: 2, title: 'Bass Kar Bass', overview: 'Relatives and neighbors plot their cuts.', streamUrl: 'https://vidlink.pro/tv/tt14650074/1/2'),
+              Episode(episodeNumber: 3, title: 'Nano Chadh Gaya', overview: 'A frantic search for the missing slip begins.', streamUrl: 'https://vidlink.pro/tv/tt14650074/1/3'),
+              Episode(episodeNumber: 4, title: 'Saste Me Lelo', overview: 'The situation spirals into sheer madness.', streamUrl: 'https://vidlink.pro/tv/tt14650074/1/4'),
             ],
           ),
         ],
       ),
-
       ContentItem(
-        id: 'panchayat_2024',
+        id: 'tt12004706',
         title: 'Panchayat',
         type: 'series',
         year: 2024,
         rating: 9.0,
         language: 'Hindi',
         genres: ['Comedy', 'Drama'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BNDQ5NDYzMWMtMWYxZi00ODlhLTkzNWYtZDUwODBhMTNhMzA3XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://static.toiimg.com/thumb/msid-110488219,width-1280,resizemode-4/110488219.jpg',
+        posterUrl: 'https://images.metahub.space/poster/medium/tt12004706/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt12004706/img',
         overview: 'An engineering graduate takes up a job as a secretary of a Gram Panchayat in a remote village called Phulera.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+        streamUrl: 'https://vidlink.pro/tv/tt12004706/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt12004706/1/1',
         sources: [
-          StreamSource(name: 'VidSrc Auto', url: 'https://vidsrc.to/embed/tv/tt12004706/3/1', quality: '1080p'),
-          StreamSource(name: 'SuperEmbed HD', url: 'https://superembed.stream/embed/tv/tt12004706/3/1', quality: '1080p'),
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/tv/tt12004706/1/1', quality: '1080p'),
+          StreamSource(name: 'VidSrc Fast', url: 'https://vidsrc.cc/v2/embed/tv/tt12004706/1/1', quality: '1080p'),
+        ],
+        seasons: [
+          Season(
+            seasonNumber: 1,
+            name: 'Season 1',
+            episodes: List.generate(
+              8,
+              (i) => Episode(
+                episodeNumber: i + 1,
+                title: 'Episode ${i + 1}',
+                overview: 'Panchayat Season 1 Episode ${i + 1}',
+                streamUrl: 'https://vidlink.pro/tv/tt12004706/1/${i + 1}',
+              ),
+            ),
+          ),
         ],
       ),
-
       ContentItem(
-        id: 'mirzapur_2024',
+        id: 'tt6473300',
         title: 'Mirzapur',
         type: 'series',
         year: 2024,
         rating: 8.5,
         language: 'Hindi',
         genres: ['Crime', 'Action', 'Thriller'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BNTk5NzA1YTMtOTQ0Ni00OTZkLWFlYTctYTFmNDQ1YzEyZjAyXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://stat4.bollywoodhungama.in/wp-content/uploads/2024/07/Mirzapur-Season-3-1.jpg',
+        posterUrl: 'https://images.metahub.space/poster/medium/tt6473300/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt6473300/img',
         overview: 'A shocking incident at a wedding procession ignites a war between two families in lawless Mirzapur.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+        streamUrl: 'https://vidlink.pro/tv/tt6473300/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt6473300/1/1',
         sources: [
-          StreamSource(name: 'Server 1', url: 'https://vidsrc.to/embed/tv/tt6473300/3/1', quality: '1080p'),
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/tv/tt6473300/1/1', quality: '1080p'),
         ],
       ),
-
       ContentItem(
-        id: 'the_family_man',
+        id: 'tt8235236',
         title: 'The Family Man',
         type: 'series',
         year: 2023,
         rating: 8.7,
         language: 'Hindi',
         genres: ['Action', 'Comedy', 'Drama'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BMzRjZWVmMzItNTdmYS00OWEzLTgyOGUtNThiNTU2ZThlYjY0XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images.indianexpress.com/2021/06/the-family-man-season-2-1200.jpg',
+        posterUrl: 'https://images.metahub.space/poster/medium/tt8235236/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt8235236/img',
         overview: 'A middle-class man secretly works as an intelligence officer for the National Investigation Agency.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-      ),
-
-      ContentItem(
-        id: 'stranger_things',
-        title: 'Stranger Things',
-        type: 'series',
-        year: 2024,
-        rating: 8.7,
-        language: 'English',
-        genres: ['Sci-Fi', 'Drama', 'Horror'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BMDZkYmVhNjMtNWU4MC00MDQxLWE3YTgtZTZlN2RmZTk2ZDY4XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images2.alphacoders.com/100/1003444.jpg',
-        overview: 'When a young boy vanishes, a small town uncovers a mystery involving secret experiments and terrifying supernatural forces.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+        streamUrl: 'https://vidlink.pro/tv/tt8235236/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt8235236/1/1',
         sources: [
-          StreamSource(name: 'VidSrc Multi-Audio', url: 'https://vidsrc.to/embed/tv/tt4574334/4/1', quality: '1080p'),
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/tv/tt8235236/1/1', quality: '1080p'),
         ],
       ),
-
       ContentItem(
-        id: 'money_heist',
-        title: 'Money Heist',
+        id: 'tt11151610',
+        title: 'Scam 1992',
         type: 'series',
-        year: 2022,
-        rating: 8.2,
-        language: 'Hindi / Spanish',
-        genres: ['Action', 'Crime', 'Mystery'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BODI0ZTljYTMtODQ1NC00NmI0LTk1YWUtN2FlNDM1ccdD2YTE@._V1_.jpg',
-        backdropUrl: 'https://wallpaperaccess.com/full/2703652.png',
-        overview: 'An unusual group of robbers attempt to carry out the most perfect robbery in Spanish history.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyBlazes.mp4',
-      ),
-
-      // ==================== BENGALI BLOCKBUSTERS ====================
-      ContentItem(
-        id: 'gangtokey_gandagol',
-        title: 'Gangtokey Gondogol (Feluda)',
-        type: 'movie',
-        year: 2023,
-        rating: 8.3,
-        language: 'Bengali',
-        genres: ['Mystery', 'Adventure', 'Thriller'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BZWY0NDhhNTctNzE3Mi00ZDE2LTg3N2QtMDQ2Nzg1Njg4OGY0XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://in.bmscdn.com/iedb/movies/images/mobile/listing/xxlarge/gangtokey-gandagol-et00361376-1685959074.jpg',
-        overview: 'Feluda, Topshe and Lalmohan Ganguly travel to Sikkim, unearthing murder and ancient secrets.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-        sources: [
-          StreamSource(name: 'Hoichoi Mirror', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4', quality: '1080p'),
-        ],
-      ),
-
-      ContentItem(
-        id: 'byomkesh_durgo_rohosyo',
-        title: 'Byomkesh O Durgo Rohosyo',
-        type: 'movie',
-        year: 2023,
-        rating: 8.1,
-        language: 'Bengali',
-        genres: ['Crime', 'Mystery'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BZmI1OTZlZDItNWVhZS00Y2FlLTlhMzctMTQ2YWE3NTQ0ZDRkXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://static.toiimg.com/thumb/msid-102570072,width-1280,resizemode-4/102570072.jpg',
-        overview: 'Truth-seeker Byomkesh Bakshi unravels a murder mystery surrounding an ancient fort and hidden treasures.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4',
-      ),
-
-      ContentItem(
-        id: 'dawshom_awbotaar',
-        title: 'Dawshom Awbotaar',
-        type: 'movie',
-        year: 2023,
-        rating: 8.4,
-        language: 'Bengali',
-        genres: ['Action', 'Crime', 'Thriller'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BMjYyMmQ4N2ItMGZhNC00M2VhLThjYjktNGQ2MWQ5NTA0NjA2XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://static.toiimg.com/thumb/msid-104441584,width-1280,resizemode-4/104441584.jpg',
-        overview: 'Officers Prabir Roy Chowdhury and Bijoy Poddar team up to track down a serial killer whose killings resemble the 10 avatars of Vishnu.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-      ),
-
-      ContentItem(
-        id: 'chander_pahar',
-        title: 'Chander Pahar',
-        type: 'movie',
         year: 2020,
-        rating: 8.0,
-        language: 'Bengali',
-        genres: ['Adventure', 'Action'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BNzM2M2M4Y2UtZTI1NS00ZTFmLWJkNDgtNTBlODJjOTg1NWVmXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images.indianexpress.com/2013/12/chander-pahar.jpg',
-        overview: 'Shankar ventures deep into the African wilderness in search of the mythical Mountain of the Moon.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-      ),
-
-      // ==================== MOVIES (HOLLYWOOD & BOLLYWOOD) ====================
-      ContentItem(
-        id: 'dune_part_two',
-        title: 'Dune: Part Two',
-        type: 'movie',
-        year: 2024,
-        rating: 8.8,
-        language: 'English',
-        genres: ['Sci-Fi', 'Adventure', 'Action'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BN2QyZGU4ZDctOWMzMy00NTc5LThlOGQtODhmNDI1NmY5YzAwXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images.hdqwalls.com/download/dune-part-two-movie-poster-4k-va-1920x1080.jpg',
-        overview: 'Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyBlazes.mp4',
-        sources: [
-          StreamSource(name: 'VidSrc 4K Server', url: 'https://vidsrc.to/embed/movie/tt15239678', quality: '1080p'),
-          StreamSource(name: 'AutoEmbed Mirror', url: 'https://autoembed.to/movie/imdb/tt15239678', quality: '1080p'),
-        ],
-      ),
-
-      ContentItem(
-        id: 'kalki_2898_ad',
-        title: 'Kalki 2898 AD',
-        type: 'movie',
-        year: 2024,
-        rating: 8.2,
+        rating: 9.3,
         language: 'Hindi',
-        genres: ['Action', 'Sci-Fi'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BMjY5MzQ3ZDYtOTRiOS00ZmZiLWJmZWEtOTg2NjM5ODBlMjQwXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images.indianexpress.com/2024/06/kalki-2898-ad-1.jpg',
-        overview: 'In a post-apocalyptic world ruled by Supreme Yaskin, a bounty hunter is tasked with capturing a pregnant refugee.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+        genres: ['Biography', 'Crime', 'Drama'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt11151610/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt11151610/img',
+        overview: 'Set in 1980s and 90s Bombay, follows the life of stockbroker Harshad Mehta who took the stock market to dizzying heights and his catastrophic downfall.',
+        streamUrl: 'https://vidlink.pro/tv/tt11151610/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt11151610/1/1',
         sources: [
-          StreamSource(name: 'CloudStream VidSrc', url: 'https://vidsrc.to/embed/movie/tt12735488', quality: '1080p'),
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/tv/tt11151610/1/1', quality: '1080p'),
         ],
       ),
 
+      // ==================== BOLLYWOOD & SOUTH INDIAN BLOCKBUSTERS ====================
       ContentItem(
-        id: 'jawan_2023',
+        id: 'tt15354916',
         title: 'Jawan',
         type: 'movie',
         year: 2023,
-        rating: 8.0,
+        rating: 7.0,
         language: 'Hindi',
         genres: ['Action', 'Thriller'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BOWI5NmU3NTUtOTZiMS00YzA1LThlYTktNDUxDA1GOGVlYmE1XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images.indianexpress.com/2023/09/Jawan-movie-review-1200.jpg',
-        overview: 'A man is driven by a personal vendetta to rectify the wrongs in society while keeping a promise made years ago.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+        posterUrl: 'https://images.metahub.space/poster/medium/tt15354916/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt15354916/img',
+        overview: 'A high-octane action thriller outlining the emotional journey of a man set out to rectify the wrongs in society.',
+        streamUrl: 'https://vidlink.pro/movie/tt15354916',
+        embedUrl: 'https://vidlink.pro/movie/tt15354916',
+        sources: [
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/movie/tt15354916', quality: '1080p'),
+        ],
       ),
-
       ContentItem(
-        id: 'oppenheimer',
-        title: 'Oppenheimer',
+        id: 'tt12844910',
+        title: 'Pathaan',
         type: 'movie',
         year: 2023,
-        rating: 8.9,
-        language: 'English',
-        genres: ['Biography', 'Drama', 'History'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BMDBmYTZjNjUtN2M1MS00MTQ2LTk2ODgtNzc2M2QyZGE5NTVjXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://wallpaperaccess.com/full/9027878.jpg',
-        overview: 'The story of American scientist J. Robert Oppenheimer and his role in the development of the atomic bomb.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-      ),
-
-      // ==================== ANIME ====================
-      ContentItem(
-        id: 'jujutsu_kaisen',
-        title: 'Jujutsu Kaisen',
-        type: 'anime',
-        year: 2024,
-        rating: 8.7,
-        language: 'Japanese',
-        genres: ['Action', 'Fantasy', 'Animation'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BNGY4MTg3NzgtMmFkZi00NTg5LWExMmEtMWI3YzI1ODdmMWQ1XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://c4.wallpaperflare.com/wallpaper/479/824/514/jujutsu-kaisen-satoru-gojo-hd-wallpaper-preview.jpg',
-        overview: 'A boy swallows a cursed talisman and becomes cursed himself. He enters a jujutsu sorcerer academy to find the demon’s remaining parts.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+        rating: 6.0,
+        language: 'Hindi',
+        genres: ['Action', 'Adventure', 'Thriller'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt12844910/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt12844910/img',
+        overview: 'An Indian agent races against a ruthless mercenary planning a deadly strike against his homeland.',
+        streamUrl: 'https://vidlink.pro/movie/tt12844910',
+        embedUrl: 'https://vidlink.pro/movie/tt12844910',
         sources: [
-          StreamSource(name: 'GogoAnime HD', url: 'https://vidsrc.to/embed/tv/tt12343534/2/1', quality: '1080p'),
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/movie/tt12844910', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt13751694',
+        title: 'Animal',
+        type: 'movie',
+        year: 2023,
+        rating: 6.2,
+        language: 'Hindi',
+        genres: ['Action', 'Crime', 'Drama'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt13751694/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt13751694/img',
+        overview: 'A violent underworld drama revolving around a fraught father-son relationship and brutal vengeance.',
+        streamUrl: 'https://vidlink.pro/movie/tt13751694',
+        embedUrl: 'https://vidlink.pro/movie/tt13751694',
+        sources: [
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/movie/tt13751694', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt10698680',
+        title: 'K.G.F: Chapter 2',
+        type: 'movie',
+        year: 2022,
+        rating: 8.2,
+        language: 'Hindi',
+        genres: ['Action', 'Crime', 'Drama'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt10698680/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt10698680/img',
+        overview: 'In the blood-soaked Kolar Gold Fields, Rocky faces his greatest adversary, Adheera.',
+        streamUrl: 'https://vidlink.pro/movie/tt10698680',
+        embedUrl: 'https://vidlink.pro/movie/tt10698680',
+        sources: [
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/movie/tt10698680', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt8178634',
+        title: 'RRR',
+        type: 'movie',
+        year: 2022,
+        rating: 7.8,
+        language: 'Hindi',
+        genres: ['Action', 'Drama'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt8178634/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt8178634/img',
+        overview: 'A fearless revolutionary and an officer in the British force decide to join forces to fight against the British Raj.',
+        streamUrl: 'https://vidlink.pro/movie/tt8178634',
+        embedUrl: 'https://vidlink.pro/movie/tt8178634',
+        sources: [
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/movie/tt8178634', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt1187043',
+        title: '3 Idiots',
+        type: 'movie',
+        year: 2009,
+        rating: 8.4,
+        language: 'Hindi',
+        genres: ['Comedy', 'Drama'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt1187043/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt1187043/img',
+        overview: 'Two friends search for their long lost companion while revisiting their college days.',
+        streamUrl: 'https://vidlink.pro/movie/tt1187043',
+        embedUrl: 'https://vidlink.pro/movie/tt1187043',
+        sources: [
+          StreamSource(name: 'VidLink HD', url: 'https://vidlink.pro/movie/tt1187043', quality: '1080p'),
         ],
       ),
 
+      // ==================== ANIME TOP HITS ====================
       ContentItem(
-        id: 'one_piece',
+        id: 'tt0388629',
         title: 'One Piece',
         type: 'anime',
-        year: 2025,
-        rating: 9.0,
+        year: 1999,
+        rating: 8.9,
         language: 'Japanese',
-        genres: ['Action', 'Adventure', 'Animation'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BMTNjNGU4NTUtYmVjMy00YjRiLTkxMWUtNzZkMDNiYjZhNmViXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images2.alphacoders.com/133/1330948.png',
-        overview: 'Monkey D. Luffy sets sail with his crew across the Grand Line in search of the legendary One Piece treasure.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+        genres: ['Anime', 'Action', 'Adventure'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt0388629/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt0388629/img',
+        overview: 'Monkey D. Luffy sets out with his pirate crew to find the legendary treasure One Piece and become the Pirate King.',
+        streamUrl: 'https://vidlink.pro/tv/tt0388629/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt0388629/1/1',
         sources: [
-          StreamSource(name: 'HiAnime Sub/Dub', url: 'https://vidsrc.to/embed/tv/tt0388629/1/1', quality: '1080p'),
+          StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/tt0388629/1/1', quality: '1080p'),
         ],
       ),
-
       ContentItem(
-        id: 'demon_slayer',
+        id: 'tt2560140',
+        title: 'Attack on Titan',
+        type: 'anime',
+        year: 2013,
+        rating: 9.1,
+        language: 'Japanese',
+        genres: ['Anime', 'Action', 'Dark Fantasy'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt2560140/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt2560140/img',
+        overview: 'After his hometown is destroyed, Eren Jaeger vows to cleanse the earth of the giant humanoid Titans.',
+        streamUrl: 'https://vidlink.pro/tv/tt2560140/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt2560140/1/1',
+        sources: [
+          StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/tt2560140/1/1', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt9335498',
         title: 'Demon Slayer: Kimetsu no Yaiba',
         type: 'anime',
-        year: 2024,
-        rating: 8.8,
+        year: 2019,
+        rating: 8.6,
         language: 'Japanese',
-        genres: ['Action', 'Fantasy', 'Animation'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BZjZjNzI5MDctY2Y4YS00NmM4LTljMmItZTFkOTExNGI3ODRhXkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://wallpaperaccess.com/full/1500609.jpg',
-        overview: 'Tanjiro Kamado resolves to become a demon slayer after his family is slaughtered and his sister turned into a demon.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+        genres: ['Anime', 'Action', 'Fantasy'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt9335498/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt9335498/img',
+        overview: 'A youth begins a quest to fight demons and turn his sister human again after his family is slaughtered.',
+        streamUrl: 'https://vidlink.pro/tv/tt9335498/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt9335498/1/1',
+        sources: [
+          StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/tt9335498/1/1', quality: '1080p'),
+        ],
       ),
-
       ContentItem(
-        id: 'solo_leveling',
+        id: 'tt12343534',
+        title: 'Jujutsu Kaisen',
+        type: 'anime',
+        year: 2020,
+        rating: 8.6,
+        language: 'Japanese',
+        genres: ['Anime', 'Action', 'Supernatural'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt12343534/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt12343534/img',
+        overview: 'A boy swallows a cursed talisman and becomes cursed himself, joining a secret school of Jujutsu Sorcerers.',
+        streamUrl: 'https://vidlink.pro/tv/tt12343534/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt12343534/1/1',
+        sources: [
+          StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/tt12343534/1/1', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt0877057',
+        title: 'Death Note',
+        type: 'anime',
+        year: 2006,
+        rating: 8.9,
+        language: 'Japanese',
+        genres: ['Anime', 'Crime', 'Thriller'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt0877057/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt0877057/img',
+        overview: 'An intelligent high school student goes on a secret crusade to eliminate criminals using a notebook capable of killing anyone whose name is written in it.',
+        streamUrl: 'https://vidlink.pro/tv/tt0877057/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt0877057/1/1',
+        sources: [
+          StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/tt0877057/1/1', quality: '1080p'),
+        ],
+      ),
+      ContentItem(
+        id: 'tt21209876',
         title: 'Solo Leveling',
         type: 'anime',
         year: 2024,
-        rating: 8.6,
+        rating: 8.4,
         language: 'Japanese',
-        genres: ['Action', 'Fantasy'],
-        posterUrl: 'https://m.media-amazon.com/images/M/MV5BODJhZTM2MmYtY2ExYy00NDM4LTg4YjQtMjY0NGY1YTE4N2Q0XkEyXkFqcGc@._V1_.jpg',
-        backdropUrl: 'https://images.alphacoders.com/134/1347000.jpeg',
-        overview: 'In a world where hunters face deadly monsters, the weakest hunter Sung Jinwoo receives a mysterious quest that changes his destiny.',
-        streamUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyBlazes.mp4',
-      ),
-
-      // ==================== LIVE SPORTS & CRICKET (VERIFIED LIVE HLS) ====================
-      ContentItem(
-        id: 'cricket_live_dd_sports',
-        title: 'DD Sports HD (Live Cricket & National Sports)',
-        type: 'sports',
-        year: 2026,
-        rating: 9.6,
-        language: 'Hindi / English',
-        genres: ['Cricket', 'Sports', 'Live'],
-        posterUrl: 'https://img.freepik.com/premium-photo/cricket-stadium-championship-match-lights-generative-ai_438099-10657.jpg',
-        backdropUrl: 'https://wallpaperaccess.com/full/1510427.jpg',
-        overview: 'Live national cricket tournaments, bilateral matches, athletic championships, and sports shows.',
-        streamUrl: 'https://d2q8p4pe5spbak.cloudfront.net/bpk-tv/DDSportsHD/default/index.m3u8',
+        genres: ['Anime', 'Action', 'Fantasy'],
+        posterUrl: 'https://images.metahub.space/poster/medium/tt21209876/img',
+        backdropUrl: 'https://images.metahub.space/background/medium/tt21209876/img',
+        overview: 'In a world where hunters must battle deadly monsters, the weakest hunter Sung Jinwoo is chosen by a mysterious program that enables him to level up without limits.',
+        streamUrl: 'https://vidlink.pro/tv/tt21209876/1/1',
+        embedUrl: 'https://vidlink.pro/tv/tt21209876/1/1',
         sources: [
-          StreamSource(name: 'DD Sports HD HLS', url: 'https://d2q8p4pe5spbak.cloudfront.net/bpk-tv/DDSportsHD/default/index.m3u8', quality: '1080p'),
-          StreamSource(name: 'Red Bull Sports 24/7', url: 'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8', quality: '720p'),
+          StreamSource(name: 'VidLink Anime HD', url: 'https://vidlink.pro/tv/tt21209876/1/1', quality: '1080p'),
         ],
-        isLive: true,
-      ),
-
-      ContentItem(
-        id: 'red_bull_sports_live',
-        title: 'Red Bull Extreme Sports Live',
-        type: 'sports',
-        year: 2026,
-        rating: 9.3,
-        language: 'English',
-        genres: ['Motorsport', 'Extreme Sports', 'Live'],
-        posterUrl: 'https://images.unsplash.com/photo-1517649763962-0c623266ddc0?q=80&w=600',
-        backdropUrl: 'https://images.unsplash.com/photo-1541534741688-6078c6bfb5c5?q=80&w=1200',
-        overview: '24/7 extreme sports, F1 motor racing, cliff diving, and world championship athletics.',
-        streamUrl: 'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8',
-        isLive: true,
-      ),
-
-      // ==================== LIVE MUSIC TV ====================
-      ContentItem(
-        id: 'live_music_hits_247',
-        title: 'Top Hits & Dance Music TV',
-        type: 'music',
-        year: 2026,
-        rating: 9.1,
-        language: 'English / Hindi',
-        genres: ['Pop', 'Hits', 'Live'],
-        posterUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?q=80&w=600',
-        backdropUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?q=80&w=1200',
-        overview: 'Non-stop trending chart hits, live concerts, and party music.',
-        streamUrl: 'https://d2q8p4pe5spbak.cloudfront.net/bpk-tv/DDSportsHD/default/index.m3u8',
-        isLive: true,
-      ),
-
-      ContentItem(
-        id: 'live_lofi_chill',
-        title: '24/7 Lo-Fi & Chill Beats Radio',
-        type: 'music',
-        year: 2026,
-        rating: 9.4,
-        language: 'Instrumental',
-        genres: ['Lo-Fi', 'Chill', 'Relax'],
-        posterUrl: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?q=80&w=600',
-        backdropUrl: 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?q=80&w=1200',
-        overview: 'Relaxing lo-fi hip hop, beats to relax/study to, stream live 24/7.',
-        streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-        isLive: true,
       ),
     ];
   }

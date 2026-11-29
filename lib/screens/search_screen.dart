@@ -247,8 +247,21 @@ class _SearchScreenState extends State<SearchScreen> {
                 if (item.posterUrl != null && item.posterUrl!.isNotEmpty)
                   CachedNetworkImage(
                     imageUrl: item.posterUrl!,
+                    httpHeaders: const {
+                      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    },
                     fit: BoxFit.cover,
-                    errorWidget: (_, __, ___) => Container(color: const Color(0xFF262626)),
+                    errorWidget: (_, __, ___) => Container(
+                      color: const Color(0xFF262626),
+                      padding: const EdgeInsets.all(6),
+                      alignment: Alignment.center,
+                      child: Text(
+                        item.title,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ),
                   )
                 else
                   Container(
