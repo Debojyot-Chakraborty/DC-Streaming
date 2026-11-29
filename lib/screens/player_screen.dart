@@ -2,16 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import '../models/content_model.dart';
 
 class PlayerScreen extends StatefulWidget {
   final String title;
   final String streamUrl;
+  final String? embedUrl;
+  final List<StreamSource> sources;
   final bool isLive;
 
   const PlayerScreen({
     super.key,
     required this.title,
     required this.streamUrl,
+    this.embedUrl,
+    this.sources = const [],
     this.isLive = false,
   });
 
@@ -20,37 +26,75 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late VideoPlayerController _videoPlayerController;
+  // Player Engines
+  bool _useWebEmbed = false;
+  late String _activeUrl;
+  int _activeSourceIndex = 0;
+
+  // Native Player
+  VideoPlayerController? _videoPlayerController;
   ChewieController? _chewieController;
   bool _isLoading = true;
   String? _errorMessage;
+  bool _isFillScreen = false;
+
+  // Webview Controller
+  WebViewController? _webViewController;
 
   @override
   void initState() {
     super.initState();
-    // Netflix fullscreen landscape
+    _activeUrl = widget.streamUrl;
+
+    // Set immersive mode
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
       DeviceOrientation.landscapeRight,
     ]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _initializePlayer();
+
+    // Check if URL is an embed webpage or direct video
+    if (_isWebPage(_activeUrl)) {
+      _initWebEmbed(_activeUrl);
+    } else {
+      _initNativePlayer();
+    }
   }
 
-  Future<void> _initializePlayer() async {
+  bool _isWebPage(String url) {
+    return url.contains('vidsrc') ||
+        url.contains('embed') ||
+        url.contains('superembed') ||
+        url.contains('autoembed') ||
+        url.contains('youtube.com') ||
+        url.contains('.html') ||
+        (!url.contains('.m3u8') && !url.contains('.mp4') && !url.contains('.mkv') && !url.contains('.webm'));
+  }
+
+  Future<void> _initNativePlayer() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _useWebEmbed = false;
+    });
+
     try {
+      _chewieController?.dispose();
+      await _videoPlayerController?.dispose();
+
       _videoPlayerController = VideoPlayerController.networkUrl(
-        Uri.parse(widget.streamUrl),
-        httpHeaders: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Uri.parse(_activeUrl),
+        httpHeaders: const {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Referer': 'https://google.com',
+          'Origin': 'https://google.com',
         },
       );
 
-      await _videoPlayerController.initialize();
+      await _videoPlayerController!.initialize();
 
       _chewieController = ChewieController(
-        videoPlayerController: _videoPlayerController,
+        videoPlayerController: _videoPlayerController!,
         autoPlay: true,
         looping: widget.isLive,
         isLive: widget.isLive,
@@ -71,18 +115,100 @@ class _PlayerScreenState extends State<PlayerScreen> {
         });
       }
     } catch (e) {
+      // If native player fails, automatically fallback to Web Embed Scraper Engine!
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Could not load stream. Please try another server.';
-        });
+        if (widget.embedUrl != null && widget.embedUrl!.isNotEmpty) {
+          _initWebEmbed(widget.embedUrl!);
+        } else if (_isWebPage(_activeUrl)) {
+          _initWebEmbed(_activeUrl);
+        } else {
+          // Try next source if available
+          if (widget.sources.isNotEmpty && _activeSourceIndex + 1 < widget.sources.length) {
+            _switchSource(_activeSourceIndex + 1);
+          } else {
+            // Fallback to embed generator
+            final fallbackEmbed = 'https://vidsrc.to/embed/movie/${widget.title.toLowerCase().replaceAll(' ', '-')}';
+            _initWebEmbed(fallbackEmbed);
+          }
+        }
       }
+    }
+  }
+
+  void _initWebEmbed(String url) {
+    setState(() {
+      _useWebEmbed = true;
+      _isLoading = false;
+      _errorMessage = null;
+    });
+
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.black)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            // Block external ad popups and redirects!
+            if (request.url.contains('vidsrc') ||
+                request.url.contains('embed') ||
+                request.url.contains('autoembed') ||
+                request.url.contains('stream') ||
+                request.url.contains('m3u8')) {
+              return NavigationDecision.navigate;
+            }
+            // Block all ad domains and popunders
+            if (request.url.contains('doubleclick') ||
+                request.url.contains('ad') ||
+                request.url.contains('pop') ||
+                request.url.contains('track') ||
+                request.url.contains('redirect')) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(url));
+
+    _webViewController = controller;
+  }
+
+  void _switchSource(int index) {
+    if (index >= 0 && index < widget.sources.length) {
+      setState(() {
+        _activeSourceIndex = index;
+        _activeUrl = widget.sources[index].url;
+      });
+      if (_isWebPage(_activeUrl)) {
+        _initWebEmbed(_activeUrl);
+      } else {
+        _initNativePlayer();
+      }
+    }
+  }
+
+  void _toggleFillScreen() {
+    setState(() {
+      _isFillScreen = !_isFillScreen;
+    });
+  }
+
+  void _toggleOrientation() {
+    final orientation = MediaQuery.of(context).orientation;
+    if (orientation == Orientation.landscape) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    } else {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
     }
   }
 
   @override
   void dispose() {
-    // Reset system orientation to default portrait
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
@@ -92,7 +218,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
     _chewieController?.dispose();
-    _videoPlayerController.dispose();
+    _videoPlayerController?.dispose();
     super.dispose();
   }
 
@@ -103,6 +229,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
+          // 1. VIDEO LAYER (Native or Web Embed)
           if (_isLoading)
             const Center(
               child: Column(
@@ -110,12 +237,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 children: [
                   CircularProgressIndicator(color: Color(0xFFE50914)),
                   SizedBox(height: 16),
-                  Text(
-                    'Connecting to stream...',
-                    style: TextStyle(color: Colors.white70, fontSize: 14),
-                  ),
+                  Text('Resolving fastest stream...', style: TextStyle(color: Colors.white70, fontSize: 14)),
                 ],
               ),
+            )
+          else if (_useWebEmbed && _webViewController != null)
+            SafeArea(
+              child: WebViewWidget(controller: _webViewController!),
+            )
+          else if (_chewieController != null)
+            Center(
+              child: _isFillScreen
+                  ? SizedBox.expand(
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: _videoPlayerController!.value.size.width > 0
+                              ? _videoPlayerController!.value.size.width
+                              : 1920,
+                          height: _videoPlayerController!.value.size.height > 0
+                              ? _videoPlayerController!.value.size.height
+                              : 1080,
+                          child: Chewie(controller: _chewieController!),
+                        ),
+                      ),
+                    )
+                  : Chewie(controller: _chewieController!),
             )
           else if (_errorMessage != null)
             Center(
@@ -124,60 +271,149 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 children: [
                   const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
                   const SizedBox(height: 12),
-                  Text(
-                    _errorMessage!,
-                    style: const TextStyle(color: Colors.white, fontSize: 16),
-                  ),
+                  Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
                   const SizedBox(height: 16),
                   ElevatedButton(
                     onPressed: () => Navigator.pop(context),
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-                    child: const Text('Go Back', style: TextStyle(color: Colors.white)),
+                    child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
                   ),
                 ],
               ),
-            )
-          else if (_chewieController != null)
-            Chewie(controller: _chewieController!)
-          else
-            const SizedBox.shrink(),
-
-          // Overlay Back Button
-          Positioned(
-            top: 24,
-            left: 20,
-            child: SafeArea(
-              child: GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: const BoxDecoration(
-                    color: Colors.black45,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
-                ),
-              ),
             ),
-          ),
 
-          // Title at top center
+          // 2. TOP BAR CONTROLS OVERLAY
           Positioned(
-            top: 28,
-            left: 80,
-            right: 80,
+            top: 12,
+            left: 12,
+            right: 12,
             child: SafeArea(
-              child: Text(
-                widget.title,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  shadows: [Shadow(color: Colors.black, blurRadius: 8)],
-                ),
+              child: Row(
+                children: [
+                  // Back button
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+
+                  // Title
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        shadows: [Shadow(color: Colors.black, blurRadius: 6)],
+                      ),
+                    ),
+                  ),
+
+                  // Fill / Fit Aspect Ratio Toggle
+                  GestureDetector(
+                    onTap: _toggleFillScreen,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _isFillScreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _isFillScreen ? 'FIT' : 'FILL',
+                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+
+                  // Orientation switch
+                  GestureDetector(
+                    onTap: _toggleOrientation,
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.screen_rotation, color: Colors.white, size: 18),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+
+                  // Server Selector Popup
+                  PopupMenuButton<int>(
+                    color: const Color(0xFF262626),
+                    icon: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE50914),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.dns, color: Colors.white, size: 14),
+                          SizedBox(width: 4),
+                          Text('Servers', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                    onSelected: (idx) {
+                      if (idx == 999) {
+                        // Switch to embed
+                        final embed = widget.embedUrl ?? 'https://vidsrc.to/embed/movie/${widget.title.toLowerCase().replaceAll(' ', '-')}';
+                        _initWebEmbed(embed);
+                      } else {
+                        _switchSource(idx);
+                      }
+                    },
+                    itemBuilder: (ctx) {
+                      final items = <PopupMenuEntry<int>>[];
+                      for (int i = 0; i < widget.sources.length; i++) {
+                        items.add(PopupMenuItem(
+                          value: i,
+                          child: Text(
+                            '${widget.sources[i].name} (${widget.sources[i].quality})',
+                            style: TextStyle(
+                              color: _activeSourceIndex == i && !_useWebEmbed ? const Color(0xFFE50914) : Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ));
+                      }
+                      items.add(PopupMenuItem(
+                        value: 999,
+                        child: Text(
+                          'CloudStream VidSrc Embed',
+                          style: TextStyle(
+                            color: _useWebEmbed ? const Color(0xFFE50914) : Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ));
+                      return items;
+                    },
+                  ),
+                ],
               ),
             ),
           ),

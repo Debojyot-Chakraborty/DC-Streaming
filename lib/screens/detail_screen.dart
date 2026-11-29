@@ -313,6 +313,12 @@ class _DetailScreenState extends State<DetailScreen> {
             builder: (_) => PlayerScreen(
               title: '${widget.item.title} - ${ep.title}',
               streamUrl: ep.streamUrl,
+              embedUrl: widget.item.embedUrl,
+              sources: [
+                StreamSource(name: 'Direct Episode Stream', url: ep.streamUrl),
+                if (widget.item.embedUrl != null)
+                  StreamSource(name: 'Web Embed Player', url: widget.item.embedUrl!),
+              ],
             ),
           ),
         );
@@ -376,6 +382,8 @@ class _DetailScreenState extends State<DetailScreen> {
           builder: (_) => PlayerScreen(
             title: widget.item.title,
             streamUrl: url,
+            embedUrl: widget.item.embedUrl,
+            sources: widget.item.sources,
             isLive: widget.item.isLive,
           ),
         ),

@@ -6,7 +6,8 @@ import 'detail_screen.dart';
 import 'player_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
-  const DownloadsScreen({super.key});
+  final int initialTab;
+  const DownloadsScreen({super.key, this.initialTab = 0});
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -18,7 +19,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 2, vsync: this, initialIndex: widget.initialTab);
   }
 
   @override
@@ -62,7 +63,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> with SingleTickerProv
           downloads.isEmpty
               ? _buildEmptyState(
                   icon: Icons.download_for_offline_outlined,
-                  title: 'Never be without Chillz',
+                  title: 'Never be without DC',
                   subtitle: 'Download shows and movies so you can watch them offline without any internet connection.',
                 )
               : ListView.builder(

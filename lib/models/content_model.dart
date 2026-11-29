@@ -10,6 +10,7 @@ class ContentItem {
   final List<String> genres;
   final String? language;
   final String? streamUrl;
+  final String? embedUrl;
   final List<StreamSource> sources;
   final List<Season>? seasons;
   final bool isLive;
@@ -26,6 +27,7 @@ class ContentItem {
     this.genres = const [],
     this.language,
     this.streamUrl,
+    this.embedUrl,
     this.sources = const [],
     this.seasons,
     this.isLive = false,
@@ -49,6 +51,7 @@ class ContentItem {
       genres: (json['genres'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       language: json['language'],
       streamUrl: json['streamUrl'],
+      embedUrl: json['embedUrl'],
       isLive: json['isLive'] ?? false,
       sources: (json['sources'] as List<dynamic>?)
               ?.map((s) => StreamSource.fromJson(s as Map<String, dynamic>))
@@ -72,6 +75,7 @@ class ContentItem {
         'genres': genres,
         'language': language,
         'streamUrl': streamUrl,
+        'embedUrl': embedUrl,
         'isLive': isLive,
         'sources': sources.map((s) => s.toJson()).toList(),
         'seasons': seasons?.map((s) => s.toJson()).toList(),

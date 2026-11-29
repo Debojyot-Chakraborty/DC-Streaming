@@ -72,7 +72,7 @@ class _MainShellState extends State<MainShell> {
               BottomNavigationBarItem(
                 icon: Icon(Icons.person_outline),
                 activeIcon: Icon(Icons.person),
-                label: 'My Chillz',
+                label: 'My DC',
               ),
             ],
           ),

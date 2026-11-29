@@ -100,6 +100,12 @@ class StorageService extends ChangeNotifier {
     await _prefs.setStringList('chillz_history', list);
   }
 
+  Future<void> clearHistory() async {
+    _history.clear();
+    await _saveHistory();
+    notifyListeners();
+  }
+
   Future<void> _saveDownloads() async {
     final list = _downloads.map((i) => jsonEncode(i.toJson())).toList();
     await _prefs.setStringList('chillz_downloads', list);

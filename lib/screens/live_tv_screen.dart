@@ -78,6 +78,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                         builder: (_) => PlayerScreen(
                           title: item.title,
                           streamUrl: item.streamUrl ?? '',
+                          sources: item.sources,
                           isLive: true,
                         ),
                       ),

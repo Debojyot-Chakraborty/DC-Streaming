@@ -161,6 +161,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: (item) => _openDetails(context, item),
               ),
 
+            if (_activeFilter == 'All' || _activeFilter == 'Bengali')
+              NetflixRow(
+                title: 'বাংলা ব্লকবাস্টার্স (Bengali Movies & Series)',
+                items: [...movies, ...series].where((m) => m.language == 'Bengali').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+
+            if (_activeFilter == 'All' || _activeFilter == 'Hindi')
+              NetflixRow(
+                title: 'হিন্দি মুভি ও সিরিজ (Hindi Blockbusters)',
+                items: [...movies, ...series].where((m) => m.language == 'Hindi').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+
             if (_activeFilter == 'All')
               NetflixRow(
                 title: '📺 Live TV Channels',
@@ -217,6 +231,8 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (_) => PlayerScreen(
             title: item.title,
             streamUrl: url,
+            embedUrl: item.embedUrl,
+            sources: item.sources,
             isLive: item.isLive,
           ),
         ),
