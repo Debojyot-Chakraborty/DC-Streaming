@@ -469,16 +469,16 @@ class ProviderService extends ChangeNotifier {
         ? 'https://www.2embed.cc/embed/$id'
         : 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
 
-    final server123Embed = isMovie
-        ? 'https://play2.123embed.net/movie/$id'
-        : 'https://play2.123embed.net/tv/$id/$sNum/$epNum';
+    final serverMultiMovies = isMovie
+        ? 'https://multiembed.mov/?video_id=$id'
+        : 'https://multiembed.mov/?video_id=$id&s=$sNum&e=$epNum';
 
     return [
       StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
-      StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
-      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: serverAutoEmbed, quality: '1080p'),
-      StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2Embed, quality: '1080p'),
-      StreamSource(name: 'SuperStream / 123Embed (Server 5)', url: server123Embed, quality: '720p'),
+      StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: serverMultiMovies, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 3 - Hindi/Dub)', url: server2Embed, quality: '1080p'),
+      StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: serverVidSrc, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
     ];
   }
 

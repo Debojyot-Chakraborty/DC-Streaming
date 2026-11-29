@@ -69,10 +69,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (widget.sources.isNotEmpty && widget.sources.length > 1) return widget.sources;
     final defaultSources = [
       StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'SuperStream / 123Embed (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
+      StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 3 - Hindi/Dub)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
     ];
     if (widget.sources.isNotEmpty) {
       return [widget.sources.first, ...defaultSources.skip(1)];
@@ -637,6 +637,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (v) {
             v.currentTime += $seconds;
           }
+          var isFwd = $seconds > 0;
+          var keyName = isFwd ? 'ArrowRight' : 'ArrowLeft';
+          var kCode = isFwd ? 39 : 37;
+          var altKey = isFwd ? 'l' : 'j';
+          var altCode = isFwd ? 76 : 74;
+
+          ['keydown', 'keyup'].forEach(function(t) {
+            var ev1 = new KeyboardEvent(t, { key: keyName, code: keyName, keyCode: kCode, which: kCode, bubbles: true, cancelable: true });
+            var ev2 = new KeyboardEvent(t, { key: altKey, code: 'Key' + altKey.toUpperCase(), keyCode: altCode, which: altCode, bubbles: true, cancelable: true });
+            document.dispatchEvent(ev1);
+            window.dispatchEvent(ev1);
+            document.dispatchEvent(ev2);
+            window.dispatchEvent(ev2);
+            if (document.activeElement) {
+              document.activeElement.dispatchEvent(ev1);
+              document.activeElement.dispatchEvent(ev2);
+            }
+          });
+
+          var ifrs = document.querySelectorAll('iframe');
+          ifrs.forEach(function(f) {
+            try {
+              f.contentWindow.postMessage({ type: 'key', key: keyName, keyCode: kCode }, '*');
+              f.contentWindow.postMessage({ action: isFwd ? 'forward' : 'rewind', value: 10 }, '*');
+              f.contentWindow.postMessage(isFwd ? 'forward' : 'backward', '*');
+            } catch(e) {}
+          });
         })();
       ''');
     }
@@ -677,10 +704,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
           (function() {
             if (typeof window.dcStartPlayback === 'function') {
               window.dcStartPlayback();
-            } else {
-              var v = document.querySelector('video');
-              if (v) v.play().catch(function(){});
             }
+            var v = document.querySelector('video');
+            if (v) v.play().catch(function(){});
+
+            ['keydown', 'keyup'].forEach(function(t) {
+              var ev = new KeyboardEvent(t, { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true, cancelable: true });
+              var evK = new KeyboardEvent(t, { key: 'k', code: 'KeyK', keyCode: 75, which: 75, bubbles: true, cancelable: true });
+              document.dispatchEvent(ev);
+              window.dispatchEvent(ev);
+              document.dispatchEvent(evK);
+              window.dispatchEvent(evK);
+              if (document.activeElement) {
+                document.activeElement.dispatchEvent(ev);
+                document.activeElement.dispatchEvent(evK);
+              }
+            });
+
+            var ifrs = document.querySelectorAll('iframe');
+            ifrs.forEach(function(f) {
+              try {
+                f.contentWindow.postMessage('{"action":"play"}', '*');
+                f.contentWindow.postMessage('play', '*');
+              } catch(e) {}
+            });
           })();
         ''');
       } else {
@@ -688,6 +735,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
           (function() {
             var vids = document.querySelectorAll('video');
             vids.forEach(function(v) { v.pause(); });
+
+            ['keydown', 'keyup'].forEach(function(t) {
+              var ev = new KeyboardEvent(t, { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true, cancelable: true });
+              var evK = new KeyboardEvent(t, { key: 'k', code: 'KeyK', keyCode: 75, which: 75, bubbles: true, cancelable: true });
+              document.dispatchEvent(ev);
+              window.dispatchEvent(ev);
+              document.dispatchEvent(evK);
+              window.dispatchEvent(evK);
+              if (document.activeElement) {
+                document.activeElement.dispatchEvent(ev);
+                document.activeElement.dispatchEvent(evK);
+              }
+            });
+
             var iframes = document.querySelectorAll('iframe');
             iframes.forEach(function(ifr) {
               try {
@@ -703,42 +764,79 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _selectAudioLanguage(String language, String langCode) {
+    _startControlsTimer();
+    final code = langCode.toLowerCase();
+    final sources = _effectiveSources;
+    int targetServerIdx = -1;
+
+    // Smart server routing for Audio / Dubbing
+    if (code == 'hindi' || code == 'bengali') {
+      for (int i = 0; i < sources.length; i++) {
+        final sName = sources[i].name.toLowerCase();
+        if (sName.contains('hindi') || sName.contains('multimovies') || sName.contains('hdhub4u')) {
+          targetServerIdx = i;
+          break;
+        }
+      }
+      if (targetServerIdx == -1 && sources.length > 1) {
+        targetServerIdx = 1;
+      }
+    } else if (code == 'japanese') {
+      for (int i = 0; i < sources.length; i++) {
+        final sName = sources[i].name.toLowerCase();
+        if (sName.contains('anyembed') || sName.contains('vidsrc')) {
+          targetServerIdx = i;
+          break;
+        }
+      }
+    } else if (code == 'english') {
+      for (int i = 0; i < sources.length; i++) {
+        final sName = sources[i].name.toLowerCase();
+        if (sName.contains('vidsrc') || sName.contains('autoembed')) {
+          targetServerIdx = i;
+          break;
+        }
+      }
+    }
+
     setState(() {
       _selectedAudioLanguage = language;
-      _failoverNotice = 'Audio set to: $language';
+      if (targetServerIdx != -1 && targetServerIdx != _activeSourceIndex) {
+        _failoverNotice = 'Loading $language Dubbed Stream (${sources[targetServerIdx].name.split(' ').first})...';
+      } else {
+        _failoverNotice = 'Audio set to: $language';
+      }
       _showControls = true;
     });
-    _startControlsTimer();
+
     Future.delayed(const Duration(seconds: 4), () {
       if (mounted) setState(() => _failoverNotice = null);
     });
 
+    if (targetServerIdx != -1 && targetServerIdx != _activeSourceIndex) {
+      _switchSource(targetServerIdx);
+    }
+
     if (_useWebEmbed && _webViewController != null) {
-      final code = langCode.toLowerCase();
       _webViewController!.runJavaScript('''
         (function() {
           var target = '$code';
           var v = document.querySelector('video');
-          var matched = false;
 
-          // 1. Try HTML5 native audioTracks (Chromium)
+          // 1. HTML5 native audioTracks
           if (v && v.audioTracks && v.audioTracks.length > 0) {
             for (var i = 0; i < v.audioTracks.length; i++) {
               var track = v.audioTracks[i];
               var label = (track.label || track.language || '').toLowerCase();
               if (label.includes(target) || (target === 'hindi' && (label.includes('hin') || label.includes('dub')))) {
                 track.enabled = true;
-                matched = true;
               } else {
                 track.enabled = false;
               }
             }
-            if (!matched && v.audioTracks.length > 0) {
-              v.audioTracks[0].enabled = true;
-            }
           }
 
-          // 2. Try HLS.js audioTrack API
+          // 2. HLS.js audioTrack
           try {
             var player = window.hls || (v && v.__hls);
             if (player && player.audioTracks && player.audioTracks.length > 0) {
@@ -747,23 +845,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 var aName = (aTrack.name || aTrack.lang || '').toLowerCase();
                 if (aName.includes(target) || (target === 'hindi' && (aName.includes('hin') || aName.includes('dub')))) {
                   player.audioTrack = j;
-                  matched = true;
                   break;
                 }
               }
             }
           } catch(e) {}
 
-          // 3. Try clicking audio selector dropdown / buttons inside embed player UI
-          var audioBtns = document.querySelectorAll('.audio-track, [data-audio], [data-lang], .vjs-menu-item');
+          // 3. Click matching in-page audio buttons
+          var audioBtns = document.querySelectorAll('.audio-track, [data-audio], [data-lang], .vjs-menu-item, button');
           for (var b of audioBtns) {
-            var txt = (b.innerText || b.getAttribute('data-lang') || '').toLowerCase();
+            var txt = (b.innerText || b.getAttribute('data-lang') || b.getAttribute('data-audio') || '').toLowerCase();
             if (txt.includes(target) || (target === 'hindi' && (txt.includes('hin') || txt.includes('dub')))) {
               b.click();
-              matched = true;
               break;
             }
           }
+
+          // 4. Post audio language to iframes
+          var iframes = document.querySelectorAll('iframe');
+          iframes.forEach(function(f) {
+            try {
+              f.contentWindow.postMessage({ type: 'setAudio', lang: target }, '*');
+              f.contentWindow.postMessage('audio:' + target, '*');
+            } catch(e) {}
+          });
         })();
       ''');
     }
@@ -781,55 +886,73 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF1E1E1E),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
+        final screenH = MediaQuery.of(ctx).size.height;
+        final isLandscape = MediaQuery.of(ctx).orientation == Orientation.landscape;
+        final maxSheetH = isLandscape ? screenH * 0.88 : screenH * 0.65;
+
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.volume_up, color: Color(0xFFE50914), size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Select Audio Language',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                  ],
+          child: Container(
+            constraints: BoxConstraints(maxHeight: maxSheetH),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
                 ),
-              ),
-              const Divider(color: Colors.white12),
-              ...options.map((opt) {
-                final isSelected = _selectedAudioLanguage.toLowerCase().contains(opt['code']!);
-                return ListTile(
-                  leading: Text(opt['flag']!, style: const TextStyle(fontSize: 22)),
-                  title: Text(
-                    opt['title']!,
-                    style: TextStyle(
-                      color: isSelected ? const Color(0xFFE50914) : Colors.white,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                    ),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: isLandscape ? 4 : 8),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.volume_up, color: Color(0xFFE50914), size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'Select Audio Language',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
                   ),
-                  trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914)) : null,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _selectAudioLanguage(opt['title']!, opt['code']!);
-                  },
-                );
-              }),
-              const SizedBox(height: 12),
-            ],
+                ),
+                const Divider(color: Colors.white12, height: 1),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: options.length,
+                    itemBuilder: (c, idx) {
+                      final opt = options[idx];
+                      final isSelected = _selectedAudioLanguage.toLowerCase().contains(opt['code']!);
+                      return ListTile(
+                        dense: isLandscape,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: isLandscape ? 0 : 4),
+                        leading: Text(opt['flag']!, style: TextStyle(fontSize: isLandscape ? 18 : 22)),
+                        title: Text(
+                          opt['title']!,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFFE50914) : Colors.white,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                            fontSize: isLandscape ? 13 : 15,
+                          ),
+                        ),
+                        trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914), size: 20) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _selectAudioLanguage(opt['title']!, opt['code']!);
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         );
       },
@@ -843,62 +966,80 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final sources = _effectiveSources;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF1E1E1E),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
+        final screenH = MediaQuery.of(ctx).size.height;
+        final isLandscape = MediaQuery.of(ctx).orientation == Orientation.landscape;
+        final maxSheetH = isLandscape ? screenH * 0.88 : screenH * 0.65;
+
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.dns, color: Color(0xFFE50914), size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Streaming Servers (Multi-Extension)',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                  ],
+          child: Container(
+            constraints: BoxConstraints(maxHeight: maxSheetH),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
                 ),
-              ),
-              const Divider(color: Colors.white12),
-              ...List.generate(sources.length, (i) {
-                final isSelected = _activeSourceIndex == i;
-                return ListTile(
-                  leading: Icon(
-                    Icons.play_circle_fill,
-                    color: isSelected ? const Color(0xFFE50914) : Colors.white38,
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: isLandscape ? 4 : 8),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.dns, color: Color(0xFFE50914), size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'Streaming Servers (Multi-Extension)',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
                   ),
-                  title: Text(
-                    sources[i].name,
-                    style: TextStyle(
-                      color: isSelected ? const Color(0xFFE50914) : Colors.white,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                    ),
+                ),
+                const Divider(color: Colors.white12, height: 1),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: sources.length,
+                    itemBuilder: (c, i) {
+                      final isSelected = _activeSourceIndex == i;
+                      return ListTile(
+                        dense: isLandscape,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: isLandscape ? 0 : 4),
+                        leading: Icon(
+                          Icons.play_circle_fill,
+                          color: isSelected ? const Color(0xFFE50914) : Colors.white38,
+                          size: isLandscape ? 20 : 24,
+                        ),
+                        title: Text(
+                          sources[i].name,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFFE50914) : Colors.white,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                            fontSize: isLandscape ? 13 : 15,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'High Speed 1080p | Auto-Failover Backup',
+                          style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: isLandscape ? 10 : 11),
+                        ),
+                        trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914), size: 20) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _switchSource(i);
+                        },
+                      );
+                    },
                   ),
-                  subtitle: Text(
-                    'High Speed 1080p | Auto-Failover Backup',
-                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11),
-                  ),
-                  trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914)) : null,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _switchSource(i);
-                  },
-                );
-              }),
-              const SizedBox(height: 12),
-            ],
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         );
       },
@@ -912,14 +1053,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() {
       _isFillScreen = !_isFillScreen;
     });
-    final fitMode = _isFillScreen ? 'cover' : 'contain';
+    final isCover = _isFillScreen;
     if (_useWebEmbed && _webViewController != null) {
       _webViewController!.runJavaScript('''
         (function() {
-          var v = document.querySelector('video') || document.querySelector('iframe');
+          var isFill = $isCover;
+          var v = document.querySelector('video');
           if (v) {
-            v.style.objectFit = '$fitMode';
+            v.style.objectFit = isFill ? 'cover' : 'contain';
           }
+          var iframes = document.querySelectorAll('iframe');
+          iframes.forEach(function(f) {
+            if (isFill) {
+              f.style.transform = 'scale(1.35)';
+              f.style.transformOrigin = 'center center';
+            } else {
+              f.style.transform = 'scale(1.0)';
+              f.style.transformOrigin = 'center center';
+            }
+          });
         })();
       ''');
     }
