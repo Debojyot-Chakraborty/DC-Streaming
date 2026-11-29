@@ -213,6 +213,30 @@ class ProviderService extends ChangeNotifier {
         ? 'https://anyembed.xyz/embed/imdb-movie-$id'
         : 'https://anyembed.xyz/embed/imdb-tv-$id-1-1';
 
+    final bool isAnime = type == 'anime' ||
+        genres.any((g) => g.toLowerCase().contains('anim')) ||
+        title.toLowerCase().contains('doraemon') ||
+        title.toLowerCase().contains('shinchan') ||
+        title.toLowerCase().contains('naruto') ||
+        title.toLowerCase().contains('dragon ball') ||
+        title.toLowerCase().contains('piece');
+
+    final effectiveSources = isAnime
+        ? [
+            StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: server5, quality: '1080p'),
+            StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: server4, quality: '1080p'),
+            StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2, quality: '1080p'),
+            StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: server1, quality: '1080p'),
+            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: server3, quality: '720p'),
+          ]
+        : [
+            StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: server1, quality: '1080p'),
+            StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: server5, quality: '1080p'),
+            StreamSource(name: 'SuperStream / MultiMovies (Server 3 - Hindi/Multi)', url: server4, quality: '1080p'),
+            StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2, quality: '1080p'),
+            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: server3, quality: '720p'),
+          ];
+
     return ContentItem(
       id: id,
       title: title,
@@ -221,18 +245,12 @@ class ProviderService extends ChangeNotifier {
       overview: overview,
       rating: rating,
       year: year,
-      type: type,
+      type: isAnime ? 'anime' : type,
       genres: genres,
       language: language,
-      streamUrl: server1,
-      embedUrl: server1,
-      sources: [
-        StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: server1, quality: '1080p'),
-        StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: server2, quality: '1080p'),
-        StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: server3, quality: '1080p'),
-        StreamSource(name: 'SuperStream / MultiMovies (Server 4)', url: server4, quality: '720p'),
-        StreamSource(name: 'SmashyStream / AnyEmbed (Server 5)', url: server5, quality: '1080p'),
-      ],
+      streamUrl: effectiveSources.first.url,
+      embedUrl: effectiveSources.first.url,
+      sources: effectiveSources,
       seasons: !isMovie
           ? [
               Season(

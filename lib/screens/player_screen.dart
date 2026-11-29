@@ -198,7 +198,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _injectPlayerStyles(WebViewController controller) {
-    // Inject CSS to eliminate browser feel: 100% full screen, remove all headers, bars, scrollbars
+    // Inject clean styling: full screen video, remove banners/ads, transparent background
     controller.runJavaScript('''
       (function() {
         var existing = document.getElementById('dc-player-style');
@@ -218,7 +218,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             #vs-bar, .vs-bar, header, footer, nav, .header, .footer, .banner, .ad, .ad-container, .site-header, .site-footer {
               display: none !important;
             }
-            iframe, video, #player_iframe, #root, #app, .player {
+            video {
               width: 100vw !important;
               height: 100vh !important;
               position: fixed !important;
@@ -227,36 +227,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
               border: none !important;
               max-width: 100vw !important;
               max-height: 100vh !important;
-              background-color: #000000 !important;
-              z-index: 2147483647 !important;
+              background-color: transparent !important;
+              z-index: 10 !important;
             }
           `;
           document.head.appendChild(style);
         }
 
-        // Auto-click "One Tap" / "Play" / "Continue" in AnyEmbed so user doesn't wait
+        // Auto-click "One Tap" / "Play" / "Continue" if video has not started playing yet
         var autoClicker = setInterval(function() {
+          var v = document.querySelector('video');
+          if (v && !v.paused && v.currentTime > 0) {
+            // Already playing! Stop clicker immediately
+            clearInterval(autoClicker);
+            return;
+          }
           var btns = document.querySelectorAll('button, [role="button"], .play-btn, .btn-primary, .btn');
           for (var b of btns) {
-            var txt = (b.innerText || '').toLowerCase();
-            if (txt.includes('one tap') || txt.includes('continue') || txt.includes('play') || txt.includes('watch')) {
+            var txt = (b.innerText || '').toLowerCase().trim();
+            if (txt === 'play' || txt === 'one tap' || txt === 'continue' || txt === 'watch now' || txt === 'start') {
               b.click();
+              break;
             }
           }
-          var v = document.querySelector('video');
           if (v) {
             v.style.position = 'fixed';
             v.style.top = '0';
             v.style.left = '0';
             v.style.width = '100vw';
             v.style.height = '100vh';
-            v.style.zIndex = '2147483647';
+            v.style.zIndex = '10';
             v.style.objectFit = 'contain';
             if (v.paused) v.play().catch(function(){});
           }
-        }, 500);
+        }, 800);
 
-        setTimeout(function() { clearInterval(autoClicker); }, 15000);
+        setTimeout(function() { clearInterval(autoClicker); }, 10000);
       })();
     ''');
   }
@@ -363,7 +369,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _activeSourceIndex = index;
         _activeUrl = sources[index].url;
         _isLoading = true;
+        _showControls = true;
       });
+      _startControlsTimer();
       if (_isWebPage(_activeUrl)) {
         _initWebEmbed(_activeUrl);
       } else {
@@ -411,39 +419,66 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _selectAudioLanguage(String language) {
+  void _selectAudioLanguage(String language, String langCode) {
     setState(() {
       _selectedAudioLanguage = language;
       _failoverNotice = 'Audio set to: $language';
+      _showControls = true;
     });
-    Future.delayed(const Duration(seconds: 3), () {
+    _startControlsTimer();
+    Future.delayed(const Duration(seconds: 4), () {
       if (mounted) setState(() => _failoverNotice = null);
     });
 
     if (_useWebEmbed && _webViewController != null) {
-      final langLower = language.toLowerCase();
+      final code = langCode.toLowerCase();
       _webViewController!.runJavaScript('''
         (function() {
-          var targetLang = '$langLower';
-          // 1. Try HTML5 audioTracks API
+          var target = '$code';
           var v = document.querySelector('video');
+          var matched = false;
+
+          // 1. Try HTML5 native audioTracks (Chromium)
           if (v && v.audioTracks && v.audioTracks.length > 0) {
             for (var i = 0; i < v.audioTracks.length; i++) {
               var track = v.audioTracks[i];
               var label = (track.label || track.language || '').toLowerCase();
-              if (label.includes(targetLang)) {
+              if (label.includes(target) || (target === 'hindi' && (label.includes('hin') || label.includes('dub')))) {
                 track.enabled = true;
+                matched = true;
               } else {
                 track.enabled = false;
               }
             }
+            // If target audio track was not found, KEEP active track enabled so playback doesn't freeze/black out
+            if (!matched && v.audioTracks.length > 0) {
+              v.audioTracks[0].enabled = true;
+            }
           }
-          // 2. Try clicking language selector buttons in AnyEmbed / 2Embed
-          var btns = document.querySelectorAll('button, a, option, [data-lang], .audio-track, .lang-item');
-          for (var b of btns) {
+
+          // 2. Try HLS.js audioTrack API (AnyEmbed / React video players)
+          try {
+            var player = window.hls || (v && v.__hls);
+            if (player && player.audioTracks && player.audioTracks.length > 0) {
+              for (var j = 0; j < player.audioTracks.length; j++) {
+                var aTrack = player.audioTracks[j];
+                var aName = (aTrack.name || aTrack.lang || '').toLowerCase();
+                if (aName.includes(target) || (target === 'hindi' && (aName.includes('hin') || aName.includes('dub')))) {
+                  player.audioTrack = j;
+                  matched = true;
+                  break;
+                }
+              }
+            }
+          } catch(e) {}
+
+          // 3. Try clicking audio selector dropdown / buttons inside embed player UI
+          var audioBtns = document.querySelectorAll('.audio-track, [data-audio], [data-lang], .vjs-menu-item');
+          for (var b of audioBtns) {
             var txt = (b.innerText || b.getAttribute('data-lang') || '').toLowerCase();
-            if (txt.includes(targetLang)) {
+            if (txt.includes(target) || (target === 'hindi' && (txt.includes('hin') || txt.includes('dub')))) {
               b.click();
+              matched = true;
               break;
             }
           }
@@ -453,7 +488,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _showAudioLanguagePicker() {
-    _startControlsTimer();
+    _controlsTimer?.cancel();
+    final options = [
+      {'title': 'Hindi (Dubbed / Audio)', 'flag': '🇮🇳', 'code': 'hindi'},
+      {'title': 'Japanese (Original Audio / Sub)', 'flag': '🇯🇵', 'code': 'japanese'},
+      {'title': 'English (Original / Dubbed)', 'flag': '🇬🇧', 'code': 'english'},
+      {'title': 'Bengali (Audio / Dub)', 'flag': '🇧🇩', 'code': 'bengali'},
+      {'title': 'Auto / Multi-Audio', 'flag': '🌐', 'code': 'multi'},
+    ];
+
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1E1E1E),
@@ -461,14 +504,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
-        final options = [
-          {'title': 'Hindi (Dubbed / Audio)', 'flag': '🇮🇳', 'code': 'hindi'},
-          {'title': 'Japanese (Original Audio / Sub)', 'flag': '🇯🇵', 'code': 'japanese'},
-          {'title': 'English (Original / Dubbed)', 'flag': '🇬🇧', 'code': 'english'},
-          {'title': 'Bengali (Audio / Dub)', 'flag': '🇧🇩', 'code': 'bengali'},
-          {'title': 'Auto / Multi-Audio', 'flag': '🌐', 'code': 'multi'},
-        ];
-
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -507,7 +542,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   trailing: isSelected ? const Icon(Icons.check, color: Color(0xFFE50914)) : null,
                   onTap: () {
                     Navigator.pop(ctx);
-                    _selectAudioLanguage(opt['title']!);
+                    _selectAudioLanguage(opt['title']!, opt['code']!);
                   },
                 );
               }),
@@ -516,11 +551,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         );
       },
-    );
+    ).then((_) {
+      if (mounted) _startControlsTimer();
+    });
   }
 
   void _showServerPicker() {
-    _startControlsTimer();
+    _controlsTimer?.cancel();
     final sources = _effectiveSources;
     showModalBottomSheet(
       context: context,
@@ -583,7 +620,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         );
       },
-    );
+    ).then((_) {
+      if (mounted) _startControlsTimer();
+    });
   }
 
   void _toggleFillScreen() {
@@ -642,106 +681,119 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _toggleControls,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // 1. VIDEO LAYER (Pure Full Screen, 0 browser padding)
-            if (_isLoading)
-              const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(color: Color(0xFFE50914)),
-                    SizedBox(height: 16),
-                    Text('Resolving fastest CloudStream extension...', style: TextStyle(color: Colors.white70, fontSize: 14)),
-                  ],
-                ),
-              )
-            else if (_useWebEmbed && _webViewController != null)
-              Positioned.fill(
-                child: WebViewWidget(controller: _webViewController!),
-              )
-            else if (_chewieController != null)
-              Center(
-                child: _isFillScreen
-                    ? SizedBox.expand(
-                        child: FittedBox(
-                          fit: BoxFit.cover,
-                          child: SizedBox(
-                            width: _videoPlayerController!.value.size.width > 0
-                                ? _videoPlayerController!.value.size.width
-                                : 1920,
-                            height: _videoPlayerController!.value.size.height > 0
-                                ? _videoPlayerController!.value.size.height
-                                : 1080,
-                            child: Chewie(controller: _chewieController!),
-                          ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 1. VIDEO LAYER (Pure Full Screen, 0 browser padding)
+          if (_isLoading)
+            const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: Color(0xFFE50914)),
+                  SizedBox(height: 16),
+                  Text('Resolving fastest CloudStream extension...', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                ],
+              ),
+            )
+          else if (_useWebEmbed && _webViewController != null)
+            Positioned.fill(
+              child: WebViewWidget(controller: _webViewController!),
+            )
+          else if (_chewieController != null)
+            Center(
+              child: _isFillScreen
+                  ? SizedBox.expand(
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: _videoPlayerController!.value.size.width > 0
+                              ? _videoPlayerController!.value.size.width
+                              : 1920,
+                          height: _videoPlayerController!.value.size.height > 0
+                              ? _videoPlayerController!.value.size.height
+                              : 1080,
+                          child: Chewie(controller: _chewieController!),
                         ),
-                      )
-                    : Chewie(controller: _chewieController!),
-              )
-            else if (_errorMessage != null)
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
-                    const SizedBox(height: 12),
-                    Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-                      child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
-                    ),
-                  ],
+                      ),
+                    )
+                  : Chewie(controller: _chewieController!),
+            )
+          else if (_errorMessage != null)
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
+                  const SizedBox(height: 12),
+                  Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+                    child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
+                  ),
+                ],
+              ),
+            ),
+
+          // Dedicated transparent touch catcher: catches taps when controls are hidden
+          // This guarantees that native PlatformView (WebViewWidget) CANNOT swallow taps!
+          if (!_showControls)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _toggleControls,
+                child: Container(
+                  color: Colors.transparent,
                 ),
               ),
+            ),
 
-            // Failover notification badge
-            if (_failoverNotice != null)
-              Positioned(
-                top: 70,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xE6E50914),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 2)),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          _failoverNotice!,
-                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
+          // Failover notification badge
+          if (_failoverNotice != null)
+            Positioned(
+              top: 70,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE6E50914),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 2)),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        _failoverNotice!,
+                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                    ],
                   ),
                 ),
               ),
+            ),
 
-            // 2. UNIFIED CLOUDSTREAM CONTROLS OVERLAY (Fades out after 4s)
-            AnimatedOpacity(
-              opacity: _showControls ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 300),
-              child: IgnorePointer(
-                ignoring: !_showControls,
+          // 2. UNIFIED CLOUDSTREAM CONTROLS OVERLAY (Fades out after 4s)
+          AnimatedOpacity(
+            opacity: _showControls ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 300),
+            child: IgnorePointer(
+              ignoring: !_showControls,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _toggleControls,
                 child: Container(
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
@@ -958,8 +1010,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

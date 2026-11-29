@@ -405,7 +405,13 @@ class _DetailScreenState extends State<DetailScreen> {
     final sNum = seasonNumber;
     final epNum = ep.episodeNumber;
     final id = widget.item.id;
-    final isAnime = widget.item.type == 'anime';
+    final isAnime = widget.item.type == 'anime' ||
+        widget.item.genres.any((g) => g.toLowerCase().contains('anim')) ||
+        widget.item.title.toLowerCase().contains('doraemon') ||
+        widget.item.title.toLowerCase().contains('shinchan') ||
+        widget.item.title.toLowerCase().contains('naruto') ||
+        widget.item.title.toLowerCase().contains('dragon ball') ||
+        widget.item.title.toLowerCase().contains('piece');
 
     final serverAnyEmbed = 'https://anyembed.xyz/embed/imdb-tv-$id-$sNum-$epNum';
     final serverVidSrc = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
@@ -416,17 +422,17 @@ class _DetailScreenState extends State<DetailScreen> {
     final episodeSources = isAnime
         ? [
             StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
-            StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
+            StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: serverMultiEmbed, quality: '1080p'),
             StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
-            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
-            StreamSource(name: 'SuperStream / MultiMovies (Server 5)', url: serverMultiEmbed, quality: '720p'),
+            StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: serverVidSrc, quality: '1080p'),
+            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
           ]
         : [
             StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: serverVidSrc, quality: '1080p'),
             StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: serverAnyEmbed, quality: '1080p'),
-            StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
-            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
-            StreamSource(name: 'SuperStream / MultiMovies (Server 5)', url: serverMultiEmbed, quality: '720p'),
+            StreamSource(name: 'SuperStream / MultiMovies (Server 3 - Hindi/Multi)', url: serverMultiEmbed, quality: '1080p'),
+            StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2Embed, quality: '1080p'),
+            StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
           ];
 
     final primaryUrl = episodeSources.first.url;
@@ -518,7 +524,13 @@ class _DetailScreenState extends State<DetailScreen> {
     final providerService = context.read<ProviderService>();
     final storage = context.read<StorageService>();
 
-    final isAnime = widget.item.type == 'anime';
+    final isAnime = widget.item.type == 'anime' ||
+        widget.item.genres.any((g) => g.toLowerCase().contains('anim')) ||
+        widget.item.title.toLowerCase().contains('doraemon') ||
+        widget.item.title.toLowerCase().contains('shinchan') ||
+        widget.item.title.toLowerCase().contains('naruto') ||
+        widget.item.title.toLowerCase().contains('dragon ball') ||
+        widget.item.title.toLowerCase().contains('piece');
     final hasSeasons = (_dynamicSeasons != null && _dynamicSeasons!.isNotEmpty) ||
         (widget.item.seasons != null && widget.item.seasons!.isNotEmpty);
 
@@ -537,19 +549,22 @@ class _DetailScreenState extends State<DetailScreen> {
         final serverVidSrc = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
         final server2Embed = 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
         final serverAutoEmbed = 'https://autoembed.co/tv/imdb/$id-$sNum-$epNum';
+        final serverMultiEmbed = 'https://multiembed.mov/?video_id=$id&s=$sNum&e=$epNum';
 
         sources = isAnime
             ? [
                 StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
-                StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
+                StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: serverMultiEmbed, quality: '1080p'),
                 StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
-                StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
+                StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: serverVidSrc, quality: '1080p'),
+                StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
               ]
             : [
                 StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: serverVidSrc, quality: '1080p'),
                 StreamSource(name: 'SmashyStream / AnyEmbed (Server 2)', url: serverAnyEmbed, quality: '1080p'),
-                StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: server2Embed, quality: '1080p'),
-                StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 4)', url: serverAutoEmbed, quality: '1080p'),
+                StreamSource(name: 'SuperStream / MultiMovies (Server 3 - Hindi/Multi)', url: serverMultiEmbed, quality: '1080p'),
+                StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2Embed, quality: '1080p'),
+                StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
               ];
         url = sources.first.url;
       }
