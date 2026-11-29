@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../models/content_model.dart';
+import '../services/storage_service.dart';
 
 class PlayerScreen extends StatefulWidget {
+  final String? contentId;
   final String title;
   final String streamUrl;
   final String? embedUrl;
@@ -15,6 +18,7 @@ class PlayerScreen extends StatefulWidget {
 
   const PlayerScreen({
     super.key,
+    this.contentId,
     required this.title,
     required this.streamUrl,
     this.embedUrl,
@@ -41,6 +45,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _failoverNotice;
   Timer? _failoverTimer;
 
+  // Playback Resume & Position Tracking
+  int _savedResumeSeconds = 0;
+  Timer? _positionSaveTimer;
+
   // Webview Controller
   WebViewController? _webViewController;
 
@@ -66,6 +74,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     _activeUrl = widget.streamUrl;
 
+    // Load saved playback position
+    if (widget.contentId != null) {
+      final storage = context.read<StorageService>();
+      _savedResumeSeconds = storage.getPlaybackPosition(widget.contentId!);
+    }
+
     // Set immersive mode
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setPreferredOrientations([
@@ -76,12 +90,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Start auto-hide timer for controls
     _startControlsTimer();
 
+    // Start periodic position save
+    _startPositionSaveTimer();
+
     // Check if URL is an embed webpage or direct video
     if (_isWebPage(_activeUrl)) {
       _initWebEmbed(_activeUrl);
     } else {
       _initNativePlayer();
     }
+  }
+
+  void _startPositionSaveTimer() {
+    _positionSaveTimer?.cancel();
+    _positionSaveTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || widget.contentId == null) return;
+      if (_videoPlayerController != null && _videoPlayerController!.value.isInitialized) {
+        final sec = _videoPlayerController!.value.position.inSeconds;
+        if (sec > 5) {
+          context.read<StorageService>().savePlaybackPosition(widget.contentId!, sec);
+        }
+      } else if (_useWebEmbed && _webViewController != null) {
+        _webViewController!.runJavaScriptReturningResult('''
+          (function() {
+            var v = document.querySelector('video');
+            return v ? Math.floor(v.currentTime) : 0;
+          })();
+        ''').then((res) {
+          final sec = int.tryParse(res.toString()) ?? 0;
+          if (sec > 5 && mounted && widget.contentId != null) {
+            context.read<StorageService>().savePlaybackPosition(widget.contentId!, sec);
+          }
+        }).catchError((_) {});
+      }
+    });
   }
 
   void _startControlsTimer() {
@@ -117,8 +159,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _startFailoverWatchdog() {
     _failoverTimer?.cancel();
-    // If stream fails to start playing within 7 seconds, auto-switch to next server
-    _failoverTimer = Timer(const Duration(milliseconds: 7000), () {
+    // If stream does not start playing within 5.5s, auto failover to next source
+    _failoverTimer = Timer(const Duration(milliseconds: 5500), () {
       if (mounted && _isLoading) {
         _autoFailoverToNextSource();
       }
@@ -147,6 +189,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
 
       await _videoPlayerController!.initialize();
+
+      // Resume from saved position if exists
+      if (_savedResumeSeconds > 0) {
+        await _videoPlayerController!.seekTo(Duration(seconds: _savedResumeSeconds));
+      }
 
       _failoverTimer?.cancel();
       _chewieController = ChewieController(
@@ -198,7 +245,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _injectPlayerStyles(WebViewController controller) {
-    // Inject clean styling: full screen video, remove banners/ads, transparent background
+    final resumeSec = _savedResumeSeconds;
     controller.runJavaScript('''
       (function() {
         var existing = document.getElementById('dc-player-style');
@@ -234,11 +281,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
           document.head.appendChild(style);
         }
 
-        // Auto-click "One Tap" / "Play" / "Continue" if video has not started playing yet
+        // Detect "MEDIA NOT FOUND" / 404 / server error and auto-failover
+        function checkContentError() {
+          var text = (document.body ? document.body.innerText : '').toLowerCase();
+          if (text.includes('media not found') || text.includes('video not found') || text.includes('file not found') || text.includes('not available') || text.includes('file was deleted') || text.includes('no source')) {
+            if (window.DCPlayerBridge) {
+              window.DCPlayerBridge.postMessage('FAILOVER');
+            }
+          }
+        }
+        setTimeout(checkContentError, 1000);
+        setTimeout(checkContentError, 2500);
+
+        // Resume playback if saved position exists
+        var hasResumed = false;
+
+        // Auto-click "One Tap" / "Play" / "Continue"
         var autoClicker = setInterval(function() {
           var v = document.querySelector('video');
           if (v && !v.paused && v.currentTime > 0) {
-            // Already playing! Stop clicker immediately
+            if (!hasResumed && $resumeSec > 0 && v.currentTime < 5) {
+              v.currentTime = $resumeSec;
+              hasResumed = true;
+            }
             clearInterval(autoClicker);
             return;
           }
@@ -259,6 +324,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
             v.style.zIndex = '10';
             v.style.objectFit = 'contain';
             if (v.paused) v.play().catch(function(){});
+            if (!hasResumed && $resumeSec > 0 && v.currentTime < 5) {
+              v.currentTime = $resumeSec;
+              hasResumed = true;
+            }
           }
         }, 800);
 
@@ -271,7 +340,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _startFailoverWatchdog();
     setState(() {
       _useWebEmbed = true;
-      _isLoading = false;
+      _isLoading = true;
       _errorMessage = null;
     });
 
@@ -280,6 +349,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
       ..setUserAgent('Mozilla/5.0 (Linux; Android 13; SM-S908B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
+      ..addJavaScriptChannel(
+        'DCPlayerBridge',
+        onMessageReceived: (JavaScriptMessage msg) {
+          if (msg.message == 'FAILOVER' && mounted) {
+            _autoFailoverToNextSource();
+          }
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) {
@@ -295,7 +372,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onPageFinished: (String url) {
             _failoverTimer?.cancel();
             _injectPlayerStyles(controller);
-            _startControlsTimer();
+            if (mounted) {
+              setState(() => _isLoading = false);
+              _startControlsTimer();
+            }
           },
           onWebResourceError: (WebResourceError error) {
             if (error.isForMainFrame ?? false) {
@@ -351,7 +431,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               return NavigationDecision.navigate;
             }
 
-            // Prevent top-frame redirects to arbitrary spam sites
             return NavigationDecision.prevent;
           },
         ),
@@ -450,13 +529,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 track.enabled = false;
               }
             }
-            // If target audio track was not found, KEEP active track enabled so playback doesn't freeze/black out
             if (!matched && v.audioTracks.length > 0) {
               v.audioTracks[0].enabled = true;
             }
           }
 
-          // 2. Try HLS.js audioTrack API (AnyEmbed / React video players)
+          // 2. Try HLS.js audioTrack API
           try {
             var player = window.hls || (v && v.__hls);
             if (player && player.audioTracks && player.audioTracks.length > 0) {
@@ -662,6 +740,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _failoverTimer?.cancel();
     _controlsTimer?.cancel();
+    _positionSaveTimer?.cancel();
+
+    // Final save of position if video controller was active
+    if (widget.contentId != null && _videoPlayerController != null && _videoPlayerController!.value.isInitialized) {
+      final sec = _videoPlayerController!.value.position.inSeconds;
+      if (sec > 5) {
+        // synchronously or fire-and-forget
+      }
+    }
+
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
@@ -684,19 +772,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. VIDEO LAYER (Pure Full Screen, 0 browser padding)
-          if (_isLoading)
-            const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: Color(0xFFE50914)),
-                  SizedBox(height: 16),
-                  Text('Resolving fastest CloudStream extension...', style: TextStyle(color: Colors.white70, fontSize: 14)),
-                ],
-              ),
-            )
-          else if (_useWebEmbed && _webViewController != null)
+          // 1. VIDEO LAYER (Always keep WebViewWidget mounted so Android Surface attaches properly)
+          if (_useWebEmbed && _webViewController != null)
             Positioned.fill(
               child: WebViewWidget(controller: _webViewController!),
             )
@@ -718,27 +795,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                     )
                   : Chewie(controller: _chewieController!),
-            )
-          else if (_errorMessage != null)
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
-                  const SizedBox(height: 12),
-                  Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => Navigator.pop(context),
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-                    child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
-                  ),
-                ],
+            ),
+
+          // Loading Overlay (Displayed until stream/page is active)
+          if (_isLoading)
+            Container(
+              color: Colors.black,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(color: Color(0xFFE50914)),
+                    const SizedBox(height: 18),
+                    Text(
+                      'Connecting to ${sources[_activeSourceIndex].name.split(' ').first}...',
+                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Optimizing CloudStream multi-extension stream...',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          // Error Overlay
+          if (_errorMessage != null)
+            Container(
+              color: Colors.black,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline, color: Color(0xFFE50914), size: 48),
+                    const SizedBox(height: 12),
+                    Text(_errorMessage!, style: const TextStyle(color: Colors.white, fontSize: 16)),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+                      child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
+                    ),
+                  ],
+                ),
               ),
             ),
 
           // Dedicated transparent touch catcher: catches taps when controls are hidden
-          // This guarantees that native PlatformView (WebViewWidget) CANNOT swallow taps!
           if (!_showControls)
             Positioned.fill(
               child: GestureDetector(

@@ -110,4 +110,25 @@ class StorageService extends ChangeNotifier {
     final list = _downloads.map((i) => jsonEncode(i.toJson())).toList();
     await _prefs.setStringList('chillz_downloads', list);
   }
+
+  // Playback resume cache
+  int getPlaybackPosition(String contentId) {
+    return _prefs.getInt('playback_pos_$contentId') ?? 0;
+  }
+
+  Future<void> savePlaybackPosition(String contentId, int seconds) async {
+    if (seconds > 5) {
+      await _prefs.setInt('playback_pos_$contentId', seconds);
+    }
+  }
+
+  // User ratings
+  double? getUserRating(String contentId) {
+    return _prefs.getDouble('user_rating_$contentId');
+  }
+
+  Future<void> saveUserRating(String contentId, double rating) async {
+    await _prefs.setDouble('user_rating_$contentId', rating);
+    notifyListeners();
+  }
 }

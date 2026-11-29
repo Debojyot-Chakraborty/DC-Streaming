@@ -17,6 +17,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String _activeFilter = 'All';
+  int _heroCycleIndex = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -39,51 +40,56 @@ class _HomeScreenState extends State<HomeScreen> {
     final music = providerService.allMusic;
     final liveTv = providerService.allLiveTv;
 
-    // Active hero item matching current category filter
-    ContentItem? activeHero;
+    // Filter candidate items for the hero banner
+    List<ContentItem> candidateHeroes = [];
     if (_activeFilter == 'All') {
-      activeHero = series.isNotEmpty ? series.first : (movies.isNotEmpty ? movies.first : null);
+      candidateHeroes = [...series, ...movies, ...anime];
     } else if (_activeFilter == 'TV Shows') {
-      activeHero = series.isNotEmpty ? series.first : null;
+      candidateHeroes = series;
     } else if (_activeFilter == 'Movies') {
-      activeHero = movies.isNotEmpty ? movies.first : null;
+      candidateHeroes = movies;
     } else if (_activeFilter == 'Anime') {
-      activeHero = anime.isNotEmpty ? anime.first : null;
+      candidateHeroes = anime;
     } else if (_activeFilter == 'Sports') {
-      activeHero = sports.isNotEmpty ? sports.first : null;
+      candidateHeroes = sports;
     } else if (_activeFilter == 'Music') {
-      activeHero = music.isNotEmpty ? music.first : null;
+      candidateHeroes = music;
     } else if (_activeFilter == 'Bengali') {
-      activeHero = movies.where((m) => m.language == 'Bengali').firstOrNull ?? (movies.isNotEmpty ? movies.first : null);
+      candidateHeroes = [...movies, ...series].where((m) => m.language == 'Bengali').toList();
     } else if (_activeFilter == 'Hindi') {
-      activeHero = series.where((m) => m.language == 'Hindi').firstOrNull ?? (series.isNotEmpty ? series.first : null);
+      candidateHeroes = [...movies, ...series].where((m) => m.language == 'Hindi').toList();
     }
+
+    ContentItem? activeHero = candidateHeroes.isNotEmpty
+        ? candidateHeroes[_heroCycleIndex % candidateHeroes.length]
+        : null;
 
     return Scaffold(
       backgroundColor: const Color(0xFF141414),
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: Colors.black.withOpacity(0.5),
+        backgroundColor: Colors.black.withOpacity(0.6),
         elevation: 0,
         titleSpacing: 16,
         title: Row(
           children: [
-            // DC Red Logo
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFFE50914), Color(0xFFFF3B30)],
-                ),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text(
-                'DC',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 18,
-                  letterSpacing: 0.5,
+            // DC App Icon
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/dc_logo.png',
+                width: 36,
+                height: 36,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE50914),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text('DC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                 ),
               ),
             ),
@@ -117,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: EdgeInsets.zero,
           physics: const BouncingScrollPhysics(),
           children: [
-            // Netflix Hero Banner (for any selected filter)
+            // Dynamic Netflix Hero Banner
             if (activeHero != null)
               NetflixHero(
                 item: activeHero,
@@ -129,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
             else
               SizedBox(height: MediaQuery.of(context).padding.top + kToolbarHeight + 16),
 
-            // Continue Watching
+            // Continue Watching for You
             if (storage.history.isNotEmpty && _activeFilter == 'All')
               NetflixRow(
                 title: 'Continue Watching for You',
@@ -137,8 +143,83 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: (item) => _openDetails(context, item),
               ),
 
-            // Filtered views or Full Home Catalog
-            if (_activeFilter == 'All' || _activeFilter == 'Movies') ...[
+            // --- ALL VIEW ---
+            if (_activeFilter == 'All') ...[
+              NetflixRow(
+                title: 'Top 10 in India Today',
+                items: movies,
+                isTop10: true,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Trending Web Series',
+                items: series,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'বাংলা ব্লকবাস্টার্স (Bengali Movies & Shows)',
+                items: [...movies, ...series].where((m) => m.language == 'Bengali').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'হিন্দি মুভি ও সিরিজ (Hindi Blockbusters)',
+                items: [...movies, ...series].where((m) => m.language == 'Hindi').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Anime Top Hits',
+                items: anime,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: '🏏 Live Sports & Cricket',
+                items: sports,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: '🎵 Live Music & Stations',
+                items: music,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: '📺 Live TV Channels',
+                items: liveTv.take(30).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+            ],
+
+            // --- TV SHOWS VIEW ---
+            if (_activeFilter == 'TV Shows') ...[
+              NetflixRow(
+                title: 'Trending Web Series',
+                items: series,
+                isTop10: true,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Critically Acclaimed Dramas',
+                items: series.where((s) => s.genres.any((g) => g.contains('Drama') || g.contains('Crime'))).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Indian Comedy & Slice of Life',
+                items: series.where((s) => s.genres.contains('Comedy') || s.language == 'Hindi').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Popular Bengali Web Series',
+                items: series.where((s) => s.language == 'Bengali').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'All Time Classics & Mini Series',
+                items: series.reversed.toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+            ],
+
+            // --- MOVIES VIEW ---
+            if (_activeFilter == 'Movies') ...[
               NetflixRow(
                 title: 'Top 10 Movies in India Today',
                 items: movies,
@@ -146,60 +227,139 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: (item) => _openDetails(context, item),
               ),
               NetflixRow(
-                title: 'Bengali & Regional Cinema',
+                title: 'High-Octane Action & Thrillers',
+                items: movies.where((m) => m.genres.any((g) => g.contains('Action') || g.contains('Thriller'))).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Bengali Cinema & Blockbusters',
                 items: movies.where((m) => m.language == 'Bengali').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Bollywood & Hindi Cinema',
+                items: movies.where((m) => m.language == 'Hindi').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Sci-Fi & Hollywood Favorites',
+                items: movies.where((m) => m.genres.contains('Sci-Fi') || m.genres.contains('Adventure')).toList(),
                 onTap: (item) => _openDetails(context, item),
               ),
             ],
 
-            if (_activeFilter == 'All' || _activeFilter == 'TV Shows')
+            // --- ANIME VIEW ---
+            if (_activeFilter == 'Anime') ...[
               NetflixRow(
-                title: 'Trending Web Series',
-                items: series,
-                onTap: (item) => _openDetails(context, item),
-              ),
-
-            if (_activeFilter == 'All' || _activeFilter == 'Anime')
-              NetflixRow(
-                title: 'Anime Top Hits',
+                title: 'Anime Top Hits in India',
                 items: anime,
+                isTop10: true,
                 onTap: (item) => _openDetails(context, item),
               ),
-
-            if (_activeFilter == 'All' || _activeFilter == 'Sports')
               NetflixRow(
-                title: '🏏 Live Sports & Cricket',
+                title: 'All-Time Nostalgia Hits (Doraemon, Shinchan)',
+                items: anime.where((a) => a.title.toLowerCase().contains('doraemon') || a.title.toLowerCase().contains('shinchan')).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Shonen Action & Battles',
+                items: anime.where((a) => a.title.toLowerCase().contains('naruto') || a.title.toLowerCase().contains('dragon') || a.title.toLowerCase().contains('piece') || a.title.toLowerCase().contains('jujutsu') || a.title.toLowerCase().contains('slayer')).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'Dark Fantasy & Supernatural Thrillers',
+                items: anime.where((a) => a.title.toLowerCase().contains('death') || a.title.toLowerCase().contains('solo') || a.title.toLowerCase().contains('titan')).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'More Anime Releases',
+                items: anime.reversed.toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+            ],
+
+            // --- SPORTS VIEW ---
+            if (_activeFilter == 'Sports') ...[
+              NetflixRow(
+                title: '🏏 Live Cricket & Tournaments',
+                items: sports.where((s) => s.title.toLowerCase().contains('cricket') || s.title.toLowerCase().contains('ipl') || s.title.toLowerCase().contains('star') || s.title.toLowerCase().contains('sports')).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: '⚽ Football & World Sports',
+                items: sports.where((s) => s.title.toLowerCase().contains('football') || s.title.toLowerCase().contains('fifa') || s.title.toLowerCase().contains('sony')).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'All Sports Channels',
                 items: sports,
                 onTap: (item) => _openDetails(context, item),
               ),
+            ],
 
-            if (_activeFilter == 'All' || _activeFilter == 'Music')
+            // --- MUSIC VIEW ---
+            if (_activeFilter == 'Music') ...[
               NetflixRow(
-                title: '🎵 Live Music & Stations',
+                title: '🎵 24/7 Live Music Channels',
                 items: music,
                 onTap: (item) => _openDetails(context, item),
               ),
-
-            if (_activeFilter == 'All' || _activeFilter == 'Bengali')
               NetflixRow(
-                title: 'বাংলা ব্লকবাস্টার্স (Bengali Movies & Series)',
-                items: [...movies, ...series].where((m) => m.language == 'Bengali').toList(),
+                title: 'Top Hits & Chartbusters',
+                items: music.reversed.toList(),
                 onTap: (item) => _openDetails(context, item),
               ),
+            ],
 
-            if (_activeFilter == 'All' || _activeFilter == 'Hindi')
+            // --- BENGALI VIEW ---
+            if (_activeFilter == 'Bengali') ...[
               NetflixRow(
-                title: 'হিন্দি মুভি ও সিরিজ (Hindi Blockbusters)',
-                items: [...movies, ...series].where((m) => m.language == 'Hindi').toList(),
+                title: 'বাংলা ব্লকবাস্টার সিনেমা (Bengali Blockbusters)',
+                items: movies.where((m) => m.language == 'Bengali').toList(),
+                isTop10: true,
                 onTap: (item) => _openDetails(context, item),
               ),
-
-            if (_activeFilter == 'All')
               NetflixRow(
-                title: '📺 Live TV Channels',
-                items: liveTv.take(30).toList(),
+                title: 'বাংলা ওয়েব সিরিজ (Bengali Web Series)',
+                items: series.where((s) => s.language == 'Bengali').toList(),
                 onTap: (item) => _openDetails(context, item),
               ),
+              NetflixRow(
+                title: 'গোয়েন্দা ও সাসপেন্স থ্রিলার (Byomkesh & Feluda Special)',
+                items: [...movies, ...series].where((m) => m.language == 'Bengali' && (m.genres.contains('Thriller') || m.genres.contains('Mystery') || m.title.toLowerCase().contains('byomkesh'))).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'পপুলার বাংলা ড্রামা (Popular Bengali Drama)',
+                items: [...movies, ...series].where((m) => m.language == 'Bengali').toList().reversed.toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+            ],
+
+            // --- HINDI VIEW ---
+            if (_activeFilter == 'Hindi') ...[
+              NetflixRow(
+                title: 'হিন্দি সুপারহিট সিনেমা (Hindi Blockbusters)',
+                items: movies.where((m) => m.language == 'Hindi').toList(),
+                isTop10: true,
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'জনপ্রিয় হিন্দি সিরিজ (Trending Hindi Web Series)',
+                items: series.where((s) => s.language == 'Hindi').toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'ক্রাইম ও থ্রিলার সিরিজ (Crime & Thriller Series)',
+                items: series.where((s) => s.language == 'Hindi' && (s.genres.contains('Crime') || s.genres.contains('Thriller'))).toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+              NetflixRow(
+                title: 'বলিউড এন্টারটেইনমেন্ট (Bollywood Entertainment)',
+                items: [...movies, ...series].where((m) => m.language == 'Hindi').toList().reversed.toList(),
+                onTap: (item) => _openDetails(context, item),
+              ),
+            ],
 
             const SizedBox(height: 100),
           ],
@@ -211,10 +371,19 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildPill(String label) {
     final isSelected = _activeFilter == label;
     return GestureDetector(
-      onTap: () => setState(() => _activeFilter = label),
+      onTap: () {
+        setState(() {
+          if (_activeFilter == label) {
+            _heroCycleIndex++;
+          } else {
+            _activeFilter = label;
+            _heroCycleIndex = 0;
+          }
+        });
+      },
       child: Container(
         margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected ? Colors.white : Colors.white12,
           borderRadius: BorderRadius.circular(20),
@@ -241,17 +410,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void _playItem(BuildContext context, ContentItem item) async {
     final providerService = context.read<ProviderService>();
     final storage = context.read<StorageService>();
-    final url = await providerService.resolveFastestStream(item);
-    if (url != null && context.mounted) {
+    final source = await providerService.resolveFastestStreamSource(item);
+    if (context.mounted) {
       storage.addToHistory(item);
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => PlayerScreen(
+            contentId: item.id,
             title: item.title,
-            streamUrl: url,
-            embedUrl: item.embedUrl,
-            sources: item.sources,
+            streamUrl: source.url,
+            embedUrl: item.embedUrl ?? source.url,
+            sources: item.sources.isNotEmpty ? item.sources : [source],
             isLive: item.isLive,
           ),
         ),
