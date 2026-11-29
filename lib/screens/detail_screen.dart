@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -18,6 +20,84 @@ class DetailScreen extends StatefulWidget {
 
 class _DetailScreenState extends State<DetailScreen> {
   int _selectedSeasonIndex = 0;
+  List<Season>? _dynamicSeasons;
+  bool _isLoadingEpisodes = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _dynamicSeasons = widget.item.seasons;
+    if (widget.item.type == 'series' || widget.item.type == 'anime') {
+      _loadDynamicEpisodes();
+    }
+  }
+
+  Future<void> _loadDynamicEpisodes() async {
+    setState(() => _isLoadingEpisodes = true);
+    try {
+      final client = HttpClient();
+      client.connectionTimeout = const Duration(seconds: 5);
+      final id = widget.item.id;
+      final uri = Uri.parse('https://v3-cinemeta.strem.io/meta/series/$id.json');
+      final req = await client.getUrl(uri);
+      final resp = await req.close().timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final body = await resp.transform(utf8.decoder).join();
+        final data = jsonDecode(body);
+        final videos = (data['meta']?['videos'] as List?) ?? [];
+        if (videos.isNotEmpty) {
+          final Map<int, List<Episode>> seasonsMap = {};
+          for (final v in videos) {
+            final sNum = (v['season'] as num?)?.toInt() ?? 1;
+            if (sNum == 0) continue;
+            final eNum = (v['episode'] as num?)?.toInt() ?? ((v['number'] as num?)?.toInt() ?? 1);
+            final title = v['name'] as String? ?? 'Episode $eNum';
+            final desc = v['description'] as String? ?? (v['overview'] as String? ?? '');
+            final thumb = v['thumbnail'] as String?;
+            final epStreamUrl = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$eNum';
+
+            seasonsMap.putIfAbsent(sNum, () => []).add(
+              Episode(
+                episodeNumber: eNum,
+                title: title,
+                overview: desc.isNotEmpty ? desc : 'Episode $eNum of Season $sNum',
+                thumbnail: thumb,
+                streamUrl: epStreamUrl,
+              ),
+            );
+          }
+
+          if (seasonsMap.isNotEmpty) {
+            final sortedSeasonKeys = seasonsMap.keys.toList()..sort();
+            final List<Season> newSeasons = [];
+            for (final sKey in sortedSeasonKeys) {
+              final epList = seasonsMap[sKey]!;
+              epList.sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
+              newSeasons.add(
+                Season(
+                  seasonNumber: sKey,
+                  name: 'Season $sKey',
+                  episodes: epList,
+                ),
+              );
+            }
+
+            if (mounted) {
+              setState(() {
+                _dynamicSeasons = newSeasons;
+                _isLoadingEpisodes = false;
+              });
+              return;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() => _isLoadingEpisodes = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -26,8 +106,11 @@ class _DetailScreenState extends State<DetailScreen> {
     final isSaved = storage.isInWatchlist(widget.item.id);
     final downloadTask = downloadService.tasks[widget.item.id];
 
-    final hasSeasons = widget.item.seasons != null && widget.item.seasons!.isNotEmpty;
-    final currentSeason = hasSeasons ? widget.item.seasons![_selectedSeasonIndex] : null;
+    final seasonsToUse = _dynamicSeasons ?? widget.item.seasons;
+    final hasSeasons = seasonsToUse != null && seasonsToUse.isNotEmpty;
+    final currentSeason = hasSeasons
+        ? (_selectedSeasonIndex < seasonsToUse.length ? seasonsToUse[_selectedSeasonIndex] : seasonsToUse.first)
+        : null;
 
     return Scaffold(
       backgroundColor: const Color(0xFF141414),
@@ -270,20 +353,32 @@ class _DetailScreenState extends State<DetailScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Episodes',
-                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                        Row(
+                          children: [
+                            const Text(
+                              'Episodes',
+                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                            if (_isLoadingEpisodes) ...[
+                              const SizedBox(width: 10),
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE50914)),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (widget.item.seasons!.length > 1)
+                        if (seasonsToUse.length > 1)
                           DropdownButton<int>(
-                            value: _selectedSeasonIndex,
+                            value: _selectedSeasonIndex < seasonsToUse.length ? _selectedSeasonIndex : 0,
                             dropdownColor: const Color(0xFF262626),
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                             items: List.generate(
-                              widget.item.seasons!.length,
+                              seasonsToUse.length,
                               (i) => DropdownMenuItem(
                                 value: i,
-                                child: Text(widget.item.seasons![i].name),
+                                child: Text(seasonsToUse[i].name),
                               ),
                             ),
                             onChanged: (val) {
@@ -293,7 +388,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    ...currentSeason.episodes.map((ep) => _buildEpisodeTile(context, ep)),
+                    ...currentSeason.episodes.map((ep) => _buildEpisodeTile(context, ep, currentSeason.seasonNumber)),
                   ],
 
                   const SizedBox(height: 40),
@@ -306,7 +401,24 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  Widget _buildEpisodeTile(BuildContext context, Episode ep) {
+  Widget _buildEpisodeTile(BuildContext context, Episode ep, int seasonNumber) {
+    final sNum = seasonNumber;
+    final epNum = ep.episodeNumber;
+    final id = widget.item.id;
+    final server1 = 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
+    final server2 = 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
+    final server3 = 'https://autoembed.co/tv/imdb/$id-$sNum-$epNum';
+    final server4 = 'https://multiembed.mov/?video_id=$id&s=$sNum&e=$epNum';
+    final server5 = 'https://anyembed.xyz/embed/imdb-tv-$id-$sNum-$epNum';
+
+    final episodeSources = [
+      StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: server1, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: server2, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: server3, quality: '1080p'),
+      StreamSource(name: 'SuperStream / MultiMovies (Server 4)', url: server4, quality: '720p'),
+      StreamSource(name: 'SmashyStream / AnyEmbed (Server 5)', url: server5, quality: '1080p'),
+    ];
+
     return GestureDetector(
       onTap: () {
         context.read<StorageService>().addToHistory(widget.item);
@@ -314,14 +426,10 @@ class _DetailScreenState extends State<DetailScreen> {
           context,
           MaterialPageRoute(
             builder: (_) => PlayerScreen(
-              title: '${widget.item.title} - ${ep.title}',
-              streamUrl: ep.streamUrl,
-              embedUrl: widget.item.embedUrl,
-              sources: [
-                StreamSource(name: 'Direct Episode Stream', url: ep.streamUrl),
-                if (widget.item.embedUrl != null)
-                  StreamSource(name: 'Web Embed Player', url: widget.item.embedUrl!),
-              ],
+              title: '${widget.item.title} - S$sNum E$epNum: ${ep.title}',
+              streamUrl: server1,
+              embedUrl: server1,
+              sources: episodeSources,
             ),
           ),
         );
@@ -339,8 +447,31 @@ class _DetailScreenState extends State<DetailScreen> {
                 color: const Color(0xFF262626),
                 borderRadius: BorderRadius.circular(4),
               ),
-              child: const Center(
-                child: Icon(Icons.play_circle_outline, color: Colors.white, size: 36),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (ep.thumbnail != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: CachedNetworkImage(
+                        imageUrl: ep.thumbnail!,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, __, ___) => const Center(
+                          child: Icon(Icons.play_circle_outline, color: Colors.white, size: 36),
+                        ),
+                      ),
+                    )
+                  else
+                    const Center(
+                      child: Icon(Icons.play_circle_outline, color: Colors.white, size: 36),
+                    ),
+                  Container(
+                    color: Colors.black26,
+                    child: const Center(
+                      child: Icon(Icons.play_circle_filled, color: Colors.white70, size: 28),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 14),
@@ -350,10 +481,10 @@ class _DetailScreenState extends State<DetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ep.title,
+                    '${ep.episodeNumber}. ${ep.title}',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
                   ),
-                  if (ep.overview != null) ...[
+                  if (ep.overview != null && ep.overview!.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
                       ep.overview!,

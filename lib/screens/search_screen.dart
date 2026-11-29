@@ -80,6 +80,38 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     final results = mergedMap.values.toList();
 
+    // Exact Match & Relevance Sorting (Prioritizes exact query match like Doraemon, Akka, etc.)
+    final queryText = _controller.text.toLowerCase().trim();
+    if (queryText.isNotEmpty) {
+      results.sort((a, b) {
+        final aT = a.title.toLowerCase().trim();
+        final bT = b.title.toLowerCase().trim();
+
+        // 1. Exact match gets highest priority (e.g. "doraemon" == "doraemon")
+        final aExact = aT == queryText;
+        final bExact = bT == queryText;
+        if (aExact && !bExact) return -1;
+        if (bExact && !aExact) return 1;
+
+        // 2. Starts with query (e.g. "doraemon: ..." starts with "doraemon")
+        final aStarts = aT.startsWith(queryText);
+        final bStarts = bT.startsWith(queryText);
+        if (aStarts && !bStarts) return -1;
+        if (bStarts && !aStarts) return 1;
+
+        // 3. Contains as a word
+        final aWords = aT.split(RegExp(r'\s+'));
+        final bWords = bT.split(RegExp(r'\s+'));
+        final aHasWord = aWords.contains(queryText);
+        final bHasWord = bWords.contains(queryText);
+        if (aHasWord && !bHasWord) return -1;
+        if (bHasWord && !aHasWord) return 1;
+
+        // 4. Fallback to rating
+        return (b.rating ?? 0).compareTo(a.rating ?? 0);
+      });
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFF141414),
       body: SafeArea(

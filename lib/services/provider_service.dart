@@ -209,6 +209,9 @@ class ProviderService extends ChangeNotifier {
     final server4 = isMovie
         ? 'https://multiembed.mov/?video_id=$id'
         : 'https://multiembed.mov/?video_id=$id&s=1&e=1';
+    final server5 = isMovie
+        ? 'https://anyembed.xyz/embed/imdb-movie-$id'
+        : 'https://anyembed.xyz/embed/imdb-tv-$id-1-1';
 
     return ContentItem(
       id: id,
@@ -228,6 +231,7 @@ class ProviderService extends ChangeNotifier {
         StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: server2, quality: '1080p'),
         StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: server3, quality: '1080p'),
         StreamSource(name: 'SuperStream / MultiMovies (Server 4)', url: server4, quality: '720p'),
+        StreamSource(name: 'SmashyStream / AnyEmbed (Server 5)', url: server5, quality: '1080p'),
       ],
       seasons: !isMovie
           ? [
@@ -261,79 +265,82 @@ class ProviderService extends ChangeNotifier {
       deduplicated[item.deduplicationKey] = item;
     }
 
-    // 2. Query Cinemeta search API for movies and series
+    // 2. Query Cinemeta search APIs for movies, series, and animation concurrently
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 4);
 
-    try {
-      final movieUri = Uri.parse('https://v3-cinemeta.strem.io/catalog/movie/top/search=${Uri.encodeComponent(q)}.json');
-      final reqMovie = await client.getUrl(movieUri);
-      final respMovie = await reqMovie.close().timeout(const Duration(seconds: 4));
-      if (respMovie.statusCode == 200) {
-        final body = await respMovie.transform(utf8.decoder).join();
-        final data = jsonDecode(body);
-        final metas = data['metas'] as List? ?? [];
-        for (final m in metas) {
-          final id = m['id'] as String? ?? '';
-          final title = m['name'] as String? ?? '';
-          if (id.isEmpty || title.isEmpty) continue;
-          final item = _createContentItemWithMultiServers(
-            id: id,
-            title: title,
-            poster: 'https://images.metahub.space/poster/medium/$id/img',
-            backdrop: 'https://images.metahub.space/background/medium/$id/img',
-            overview: m['description'] ?? 'Watch $title in Full HD on DC.',
-            rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.0,
-            year: int.tryParse(m['year']?.toString() ?? '') ?? 2024,
-            type: 'movie',
-            genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Movie'],
-            language: 'English',
-          );
-          if (!deduplicated.containsKey(item.deduplicationKey)) {
-            deduplicated[item.deduplicationKey] = item;
-          }
-        }
-      }
-    } catch (_) {}
+    final encodedQ = Uri.encodeComponent(q);
+    final endpoints = [
+      'https://v3-cinemeta.strem.io/catalog/movie/top/search=$encodedQ.json',
+      'https://v3-cinemeta.strem.io/catalog/series/top/search=$encodedQ.json',
+      'https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation/search=$encodedQ.json',
+    ];
 
-    try {
-      final seriesUri = Uri.parse('https://v3-cinemeta.strem.io/catalog/series/top/search=${Uri.encodeComponent(q)}.json');
-      final reqSeries = await client.getUrl(seriesUri);
-      final respSeries = await reqSeries.close().timeout(const Duration(seconds: 4));
-      if (respSeries.statusCode == 200) {
-        final body = await respSeries.transform(utf8.decoder).join();
-        final data = jsonDecode(body);
-        final metas = data['metas'] as List? ?? [];
-        for (final m in metas) {
-          final id = m['id'] as String? ?? '';
-          final title = m['name'] as String? ?? '';
-          if (id.isEmpty || title.isEmpty) continue;
-          final item = _createContentItemWithMultiServers(
-            id: id,
-            title: title,
-            poster: 'https://images.metahub.space/poster/medium/$id/img',
-            backdrop: 'https://images.metahub.space/background/medium/$id/img',
-            overview: m['description'] ?? 'Stream episodes of $title on DC.',
-            rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.5,
-            year: int.tryParse(m['year']?.toString() ?? '') ?? 2024,
-            type: 'series',
-            genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Series'],
-            language: 'English',
-          );
-          if (!deduplicated.containsKey(item.deduplicationKey)) {
-            deduplicated[item.deduplicationKey] = item;
+    await Future.wait(endpoints.map((url) async {
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final resp = await req.close().timeout(const Duration(seconds: 4));
+        if (resp.statusCode == 200) {
+          final body = await resp.transform(utf8.decoder).join();
+          final data = jsonDecode(body);
+          final metas = data['metas'] as List? ?? [];
+          for (final m in metas) {
+            final id = m['id'] as String? ?? '';
+            final title = m['name'] as String? ?? '';
+            if (id.isEmpty || title.isEmpty) continue;
+
+            final gList = (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? [];
+            final rawType = m['type'] as String? ?? 'movie';
+            final isAnime = gList.any((g) => g.toLowerCase().contains('anim')) || rawType == 'anime';
+            final resolvedType = isAnime ? 'anime' : (rawType == 'series' ? 'series' : 'movie');
+
+            final item = _createContentItemWithMultiServers(
+              id: id,
+              title: title,
+              poster: 'https://images.metahub.space/poster/medium/$id/img',
+              backdrop: 'https://images.metahub.space/background/medium/$id/img',
+              overview: m['description'] ?? 'Stream $title in Full HD on DC.',
+              rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.0,
+              year: int.tryParse(m['year']?.toString() ?? '') ?? (int.tryParse(m['releaseInfo']?.toString() ?? '') ?? 2024),
+              type: resolvedType,
+              genres: gList.isNotEmpty ? gList : [resolvedType],
+              language: 'Multi',
+            );
+            if (!deduplicated.containsKey(item.deduplicationKey)) {
+              deduplicated[item.deduplicationKey] = item;
+            }
           }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }));
 
     var list = deduplicated.values.toList();
     if (category != null && category != 'All') {
       list = list.where((i) => i.type.toLowerCase() == category.toLowerCase()).toList();
     }
     if (language != null && language != 'All') {
-      list = list.where((i) => i.language?.toLowerCase() == language.toLowerCase()).toList();
+      list = list.where((i) => i.language == 'Multi' || i.language?.toLowerCase() == language.toLowerCase()).toList();
     }
+
+    // Exact match & high relevance priority sorting
+    final qLower = q.toLowerCase();
+    list.sort((a, b) {
+      final aT = a.title.toLowerCase();
+      final bT = b.title.toLowerCase();
+
+      final aExact = aT == qLower;
+      final bExact = bT == qLower;
+      if (aExact && !bExact) return -1;
+      if (bExact && !aExact) return 1;
+
+      final aStarts = aT.startsWith(qLower);
+      final bStarts = bT.startsWith(qLower);
+      if (aStarts && !bStarts) return -1;
+      if (bStarts && !aStarts) return 1;
+
+      return (b.rating ?? 0).compareTo(a.rating ?? 0);
+    });
+
     return list;
   }
 
@@ -411,10 +418,10 @@ class ProviderService extends ChangeNotifier {
     return [
       // ==================== BENGALI BLOCKBUSTERS ====================
       _createContentItemWithMultiServers(
-        id: 'tt3413988',
+        id: 'tt3300904',
         title: 'Chander Pahar (চাঁদের পাহাড়)',
-        poster: 'https://images.metahub.space/poster/medium/tt3413988/img',
-        backdrop: 'https://images.metahub.space/background/medium/tt3413988/img',
+        poster: 'https://images.metahub.space/poster/medium/tt3300904/img',
+        backdrop: 'https://images.metahub.space/background/medium/tt3300904/img',
         overview: 'Shankar embarks on a dangerous adventure through African wilderness in search of legendary diamond mines of the Mountains of the Moon.',
         rating: 7.2,
         year: 2013,

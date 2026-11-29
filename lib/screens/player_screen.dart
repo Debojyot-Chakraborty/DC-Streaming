@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -37,6 +38,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isLoading = true;
   String? _errorMessage;
   bool _isFillScreen = false;
+  String? _failoverNotice;
+  Timer? _failoverTimer;
 
   // Webview Controller
   WebViewController? _webViewController;
@@ -47,6 +50,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       StreamSource(name: 'MovieBox / VidSrc (Server 1)', url: widget.streamUrl, quality: '1080p'),
       StreamSource(name: 'HDHub4U / 2Embed (Server 2)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
       StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'SuperStream / MultiMovies (Server 4)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
+      StreamSource(name: 'SmashyStream / AnyEmbed (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
     ];
   }
 
@@ -75,14 +80,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
         url.contains('2embed') ||
         url.contains('autoembed') ||
         url.contains('multiembed') ||
-        url.contains('embed') ||
+        url.contains('anyembed') ||
         url.contains('smashy') ||
+        url.contains('embed') ||
         url.contains('youtube.com') ||
         url.contains('.html') ||
         (!url.contains('.m3u8') && !url.contains('.mp4') && !url.contains('.mkv') && !url.contains('.webm'));
   }
 
+  void _startFailoverWatchdog() {
+    _failoverTimer?.cancel();
+    // If stream fails to start playing within 7 seconds, auto-switch to next server
+    _failoverTimer = Timer(const Duration(milliseconds: 7000), () {
+      if (mounted && _isLoading) {
+        _autoFailoverToNextSource();
+      }
+    });
+  }
+
   Future<void> _initNativePlayer() async {
+    _startFailoverWatchdog();
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -104,6 +121,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       await _videoPlayerController!.initialize();
 
+      _failoverTimer?.cancel();
       _chewieController = ChewieController(
         videoPlayerController: _videoPlayerController!,
         autoPlay: true,
@@ -126,51 +144,128 @@ class _PlayerScreenState extends State<PlayerScreen> {
         });
       }
     } catch (e) {
-      // Auto-failover to Web Embed Scraper Engine
       if (mounted) {
-        _tryNextSourceOrEmbed();
+        _autoFailoverToNextSource();
       }
     }
   }
 
-  void _tryNextSourceOrEmbed() {
+  void _autoFailoverToNextSource() {
+    _failoverTimer?.cancel();
+    final nextIdx = _activeSourceIndex + 1;
     final sources = _effectiveSources;
-    if (_activeSourceIndex + 1 < sources.length) {
-      _switchSource(_activeSourceIndex + 1);
+    if (nextIdx < sources.length) {
+      if (mounted) {
+        setState(() {
+          _failoverNotice = 'Auto-switching to backup server (${sources[nextIdx].name.split(' ').first})...';
+        });
+        Future.delayed(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _failoverNotice = null);
+        });
+      }
+      _switchSource(nextIdx);
     } else {
-      final fallback = widget.embedUrl ?? 'https://vidsrc.me/embed/movie?imdb=tt0848228';
-      _initWebEmbed(fallback);
+      // Reached end of servers
+      if (mounted && _isLoading) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'All streaming servers were tried. Please check back later or try another movie.';
+        });
+      }
     }
   }
 
   void _initWebEmbed(String url) {
+    _startFailoverWatchdog();
     setState(() {
       _useWebEmbed = true;
       _isLoading = false;
       _errorMessage = null;
     });
 
-    final controller = WebViewController()
+    late final WebViewController controller;
+    controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
       ..setUserAgent('Mozilla/5.0 (Linux; Android 13; SM-S908B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
       ..setNavigationDelegate(
         NavigationDelegate(
+          onPageStarted: (String url) {
+            // Early inject window.open popup suppressor
+            controller.runJavaScript('''
+              window.open = function() { return null; };
+              window.alert = function() {};
+              window.confirm = function() { return true; };
+              window.prompt = function() { return null; };
+            ''');
+          },
+          onPageFinished: (String url) {
+            _failoverTimer?.cancel();
+            // Ad-link click suppressor
+            controller.runJavaScript('''
+              window.open = function() { return null; };
+              window.alert = function() {};
+              document.addEventListener('click', function(e) {
+                var target = e.target;
+                while (target && target.tagName !== 'A' && target !== document.body) {
+                  target = target.parentElement;
+                }
+                if (target && target.tagName === 'A') {
+                  var href = target.getAttribute('href') || '';
+                  if (href.startsWith('intent:') || href.startsWith('market:') || href.includes('play.google.com') || (href.startsWith('http') && !href.includes(window.location.hostname))) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return false;
+                  }
+                }
+              }, true);
+            ''');
+          },
           onWebResourceError: (WebResourceError error) {
-            // Auto failover on main frame failure
             if (error.isForMainFrame ?? false) {
               if (mounted && _activeSourceIndex + 1 < _effectiveSources.length) {
-                _switchSource(_activeSourceIndex + 1);
+                _autoFailoverToNextSource();
               }
             }
           },
           onNavigationRequest: (NavigationRequest request) {
             final target = request.url.toLowerCase();
-            // Allow streaming domains
+
+            // 1. Strictly block intent:, market:, play store, app links
+            if (target.startsWith('intent:') ||
+                target.startsWith('market:') ||
+                target.startsWith('android-app:') ||
+                target.startsWith('vnd.youtube:') ||
+                target.startsWith('tg:') ||
+                target.startsWith('whatsapp:') ||
+                target.contains('play.google.com') ||
+                target.contains('apps.apple.com')) {
+              return NavigationDecision.prevent;
+            }
+
+            // 2. Block ad trackers, casino, adult, spam popups
+            if (target.contains('doubleclick') ||
+                target.contains('adsterra') ||
+                target.contains('pop') ||
+                target.contains('bet') ||
+                target.contains('casino') ||
+                target.contains('traffic') ||
+                target.contains('redirect') ||
+                target.contains('affiliate') ||
+                target.contains('bonus') ||
+                target.contains('click') ||
+                target.contains('telegram') ||
+                target.contains('track')) {
+              return NavigationDecision.prevent;
+            }
+
+            // 3. Allow streaming video domains
             if (target.contains('vidsrc') ||
                 target.contains('2embed') ||
                 target.contains('autoembed') ||
                 target.contains('multiembed') ||
+                target.contains('anyembed') ||
+                target.contains('smashystream') ||
                 target.contains('embed') ||
                 target.contains('stream') ||
                 target.contains('m3u8') ||
@@ -179,20 +274,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 target.contains('cloudflare') ||
                 target.contains('cdn') ||
                 target.contains('akamai') ||
-                target.contains('blob:') ||
-                target.contains('data:')) {
+                target.startsWith('blob:') ||
+                target.startsWith('data:')) {
               return NavigationDecision.navigate;
             }
 
-            // Block external ad popups and redirects
-            if (target.contains('doubleclick') ||
-                target.contains('pop') ||
-                target.contains('bet') ||
-                target.contains('ad') ||
-                target.contains('track') ||
-                target.contains('redirect') ||
-                target.contains('play.google.com') ||
-                target.contains('telegram')) {
+            // If main frame navigation to unexpected external domain, prevent
+            if (request.isMainFrame) {
               return NavigationDecision.prevent;
             }
 
@@ -206,6 +294,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _switchSource(int index) {
+    _failoverTimer?.cancel();
     final sources = _effectiveSources;
     if (index >= 0 && index < sources.length) {
       setState(() {
@@ -242,6 +331,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _failoverTimer?.cancel();
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
@@ -314,6 +404,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: const Text('Back to Movies', style: TextStyle(color: Colors.white)),
                   ),
                 ],
+              ),
+            ),
+
+          // Failover notification badge
+          if (_failoverNotice != null)
+            Positioned(
+              top: 70,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE6E50914),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 2)),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        _failoverNotice!,
+                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
 
