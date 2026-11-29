@@ -13,6 +13,7 @@ dependencies:
   video_player: ^2.9.2
   chewie: ^1.8.5
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.14.1
   http: ^1.2.2
   shared_preferences: ^2.3.3
   path_provider: ^2.1.5

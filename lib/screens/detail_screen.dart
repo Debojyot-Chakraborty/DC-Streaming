@@ -968,7 +968,7 @@ class _DetailScreenState extends State<DetailScreen> {
     if (url == null) {
       final winner = await providerService.resolveFastestStreamSource(widget.item);
       url = winner.url;
-      if (sources.isEmpty) sources = [winner];
+      if (sources.isEmpty) sources = providerService.getSourcesForItem(widget.item);
     }
 
     if (context.mounted) {

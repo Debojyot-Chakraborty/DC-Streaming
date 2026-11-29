@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../models/content_model.dart';
 import '../services/storage_service.dart';
 
@@ -61,18 +62,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // CloudStream Controls State
   bool _showControls = true;
   Timer? _controlsTimer;
-  bool _isPlaying = true;
+  bool _isPlaying = false;
   String _selectedAudioLanguage = 'Auto / Multi';
 
   List<StreamSource> get _effectiveSources {
-    if (widget.sources.isNotEmpty) return widget.sources;
-    return [
+    if (widget.sources.isNotEmpty && widget.sources.length > 1) return widget.sources;
+    final defaultSources = [
       StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'HDHub4U / 2Embed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: widget.streamUrl, quality: '1080p'),
-      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
+      StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: widget.embedUrl ?? widget.streamUrl, quality: '1080p'),
+      StreamSource(name: 'SuperStream / 123Embed (Server 5)', url: widget.embedUrl ?? widget.streamUrl, quality: '720p'),
     ];
+    if (widget.sources.isNotEmpty) {
+      return [widget.sources.first, ...defaultSources.skip(1)];
+    }
+    return defaultSources;
   }
 
   @override
@@ -279,7 +284,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final resumeSec = _savedResumeSeconds;
     controller.runJavaScript('''
       (function() {
-        // 1. Force 100% black screen and eliminate all website chrome/controls
+        // 1. Force black screen and eliminate external website chrome while keeping video and play controls intact
         var existing = document.getElementById('dc-pure-style');
         if (!existing) {
           var style = document.createElement('style');
@@ -295,21 +300,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
             ::-webkit-scrollbar { display: none !important; }
 
-            /* HIDE all player bars, buttons, watermarks, menus, and headers on the website */
-            .vjs-control-bar, .plyr__controls, .art-controls, .jw-controls,
-            .controls, [class*="control-bar"], [class*="controls"],
-            .play-btn, .vjs-big-play-button, .jw-display-icon-container,
-            .watermark, .branding, .logo, header, nav, footer,
-            #vs-bar, .vs-bar, .site-header, .site-footer, .banner, .ad,
-            [class*="watermark"], [class*="brand"], [class*="logo"] {
+            /* HIDE website clutter, outer menus, banners, footers and ads */
+            header, nav, footer, aside, .site-header, .site-footer,
+            #vs-bar, .vs-bar, .banner, .ad, [class*="ad-"], [id*="ad-"],
+            .watermark, .branding, [class*="watermark"], [class*="branding"] {
               display: none !important;
               opacity: 0 !important;
               visibility: hidden !important;
               pointer-events: none !important;
             }
 
-            /* Video or iframe takes full viewport with zero browser borders */
-            video, iframe {
+            /* Video or iframe takes full viewport */
+            video, iframe, #player, .player-container, .player, #root, #app {
               position: fixed !important;
               top: 0 !important;
               left: 0 !important;
@@ -321,21 +323,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
             video {
               object-fit: contain !important;
+              pointer-events: auto !important;
+            }
+
+            /* Ensure big play button remains interactive and visible if present */
+            .vjs-big-play-button, .play-btn, .play-button, .plyr__control--overlaid,
+            .jw-display-icon-container, .art-icon-play, button[aria-label*="Play"] {
+              z-index: 9999 !important;
+              pointer-events: auto !important;
+              opacity: 1 !important;
+              visibility: visible !important;
             }
           `;
           document.head.appendChild(style);
         }
 
-        // 2. Stream Sniffer: Hook Hls, MediaElement, fetch, and XHR to extract raw direct .m3u8
+        // 2. Stream Sniffer: Hook fetch, XMLHttpRequest, HTMLMediaElement, and Hls.js
         function notifyStreamUrl(url) {
           if (!url || typeof url !== 'string') return;
-          if (url.includes('.m3u8') || url.includes('.mp4') || url.includes('.mkv')) {
+          if (url.includes('.m3u8') || (url.includes('.mp4') && !url.includes('blank.mp4')) || url.includes('.mkv')) {
             if (window.DCStreamExtractor) {
               window.DCStreamExtractor.postMessage(url);
             }
           }
         }
 
+        // A. Hook fetch
+        try {
+          var origFetch = window.fetch;
+          if (origFetch && !origFetch._dcHooked) {
+            window.fetch = function() {
+              try {
+                var u = arguments[0];
+                if (typeof u === 'string') notifyStreamUrl(u);
+                else if (u && u.url) notifyStreamUrl(u.url);
+              } catch(e) {}
+              return origFetch.apply(this, arguments);
+            };
+            window.fetch._dcHooked = true;
+          }
+        } catch(e) {}
+
+        // B. Hook XMLHttpRequest
+        try {
+          var origOpen = window.XMLHttpRequest.prototype.open;
+          if (origOpen && !origOpen._dcHooked) {
+            window.XMLHttpRequest.prototype.open = function(method, url) {
+              try { if (typeof url === 'string') notifyStreamUrl(url); } catch(e) {}
+              return origOpen.apply(this, arguments);
+            };
+            window.XMLHttpRequest.prototype.open._dcHooked = true;
+          }
+        } catch(e) {}
+
+        // C. Hook Hls.js
         try {
           if (window.Hls && window.Hls.prototype && !window.Hls.prototype._dcHooked) {
             window.Hls.prototype._dcHooked = true;
@@ -347,7 +388,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
         } catch(e) {}
 
-        // 3. Auto-detect "Media Not Found" or 404 errors
+        // 3. Auto-detect 404 / Media Not Found
         function checkContentError() {
           var text = (document.body ? document.body.innerText : '').toLowerCase();
           if (text.includes('media not found') || text.includes('video not found') || text.includes('file not found') || text.includes('not available') || text.includes('file was deleted') || text.includes('no source')) {
@@ -359,34 +400,81 @@ class _PlayerScreenState extends State<PlayerScreen> {
         setTimeout(checkContentError, 1200);
         setTimeout(checkContentError, 3000);
 
-        // 4. Auto-resume and auto-start video
-        var hasResumed = false;
-        var autoClicker = setInterval(function() {
-          var v = document.querySelector('video');
-          if (v) {
-            if (v.src) notifyStreamUrl(v.src);
-            if (!hasResumed && $resumeSec > 0 && v.currentTime < 5) {
-              v.currentTime = $resumeSec;
-              hasResumed = true;
-            }
-            if (v.paused) v.play().catch(function(){});
-            if (!v.paused && v.currentTime > 0) {
-              clearInterval(autoClicker);
-            }
-          } else {
-            // Auto click any start / play buttons inside the page
-            var btns = document.querySelectorAll('button, [role="button"], .play-btn, .btn-primary, .btn');
-            for (var b of btns) {
-              var txt = (b.innerText || '').toLowerCase().trim();
-              if (txt === 'play' || txt === 'one tap' || txt === 'continue' || txt === 'watch now' || txt === 'start') {
-                b.click();
-                break;
+        // 4. Aggressive Global Playback Trigger
+        window.dcStartPlayback = function() {
+          // A. Trigger all HTML5 video elements
+          var videos = document.querySelectorAll('video');
+          videos.forEach(function(v) {
+            try {
+              if (v.src) notifyStreamUrl(v.src);
+              if ($resumeSec > 0 && v.currentTime < 5) {
+                v.currentTime = $resumeSec;
               }
-            }
-          }
-        }, 800);
+              v.muted = false;
+              var p = v.play();
+              if (p !== undefined) {
+                p.catch(function() {
+                  // Fallback: start muted to satisfy any audio policy, then unmute
+                  v.muted = true;
+                  v.play().then(function() {
+                    setTimeout(function() { v.muted = false; }, 500);
+                  }).catch(function(){});
+                });
+              }
+            } catch(e) {}
+          });
 
-        setTimeout(function() { clearInterval(autoClicker); }, 10000);
+          // B. Click any big play buttons, poster overlays, or interactive start buttons
+          var playSelectors = [
+            '.vjs-big-play-button',
+            '.play-btn',
+            '.play-button',
+            '.plyr__control--overlaid',
+            '.jw-display-icon-container',
+            '.art-icon-play',
+            '.btn-play',
+            '#play',
+            '#player',
+            '#start-btn',
+            'button[aria-label*="Play"]',
+            'button[aria-label*="play"]',
+            'button[title*="Play"]',
+            'button[title*="play"]',
+            '.vjs-poster',
+            'div[class*="play"]',
+            'div[class*="Play"]',
+            'button'
+          ];
+          playSelectors.forEach(function(sel) {
+            try {
+              var elems = document.querySelectorAll(sel);
+              elems.forEach(function(el) {
+                try {
+                  ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(t) {
+                    el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
+                  });
+                  el.click();
+                } catch(e) {}
+              });
+            } catch(e) {}
+          });
+
+          // C. Broadcast play command to all child iframes
+          var iframes = document.querySelectorAll('iframe');
+          iframes.forEach(function(ifr) {
+            try {
+              ifr.contentWindow.postMessage('{"event":"command","func":"playVideo"}', '*');
+              ifr.contentWindow.postMessage('{"action":"play"}', '*');
+              ifr.contentWindow.postMessage('play', '*');
+            } catch(e) {}
+          });
+        };
+
+        // Start playback immediately and run periodic checks
+        window.dcStartPlayback();
+        setTimeout(window.dcStartPlayback, 600);
+        setTimeout(window.dcStartPlayback, 1500);
+        setTimeout(window.dcStartPlayback, 3000);
       })();
     ''');
   }
@@ -397,6 +485,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _useWebEmbed = true;
       _isLoading = true;
       _errorMessage = null;
+      _isPlaying = false;
     });
 
     late final WebViewController controller;
@@ -486,9 +575,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 target.contains('2embed') ||
                 target.contains('autoembed') ||
                 target.contains('multiembed') ||
+                target.contains('123embed') ||
+                target.contains('vidlink') ||
                 target.contains('smashystream') ||
                 target.contains('embed') ||
                 target.contains('stream') ||
+                target.contains('player') ||
+                target.contains('video') ||
+                target.contains('cdn') ||
                 target.contains('megacloud') ||
                 target.contains('vidcloud') ||
                 target.contains('rapid-cloud')) {
@@ -498,9 +592,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
             return NavigationDecision.prevent;
           },
         ),
-      )
-      ..loadRequest(Uri.parse(url));
+      );
 
+    // Unrestricted Media Autoplay without requiring physical user gestures on WebView
+    if (controller.platform is AndroidWebViewController) {
+      final androidController = controller.platform as AndroidWebViewController;
+      androidController.setMediaPlaybackRequiresUserGesture(false);
+    }
+
+    controller.loadRequest(Uri.parse(url));
     _webViewController = controller;
   }
 
@@ -513,6 +613,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _activeUrl = sources[index].url;
         _isLoading = true;
         _showControls = true;
+        _isPlaying = false;
       });
       _startControlsTimer();
       if (_isDirectVideo(_activeUrl)) {
@@ -571,43 +672,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _videoPlayerController!.pause();
       }
     } else if (_useWebEmbed && _webViewController != null) {
-      // Robust multi-layered play/pause that works even with cross-origin iframes
-      _webViewController!.runJavaScript('''
-        (function() {
-          // 1. Direct video tag
-          var v = document.querySelector('video');
-          if (v) {
-            if ($nextPlaying) v.play().catch(function(){}); else v.pause();
-            return;
-          }
-          // 2. Broadcast postMessage to all iframes
-          var iframes = document.querySelectorAll('iframe');
-          for (var i = 0; i < iframes.length; i++) {
-            try {
-              if ($nextPlaying) {
-                iframes[i].contentWindow.postMessage('{"event":"command","func":"playVideo"}', '*');
-                iframes[i].contentWindow.postMessage('{"action":"play"}', '*');
-                iframes[i].contentWindow.postMessage('play', '*');
-              } else {
-                iframes[i].contentWindow.postMessage('{"event":"command","func":"pauseVideo"}', '*');
-                iframes[i].contentWindow.postMessage('{"action":"pause"}', '*');
-                iframes[i].contentWindow.postMessage('pause', '*');
-              }
-            } catch(e) {}
-          }
-          // 3. Synthetic click at center of frame
-          var f = document.querySelector('iframe');
-          if (f) {
-            var rect = f.getBoundingClientRect();
-            var evt = new MouseEvent('click', {
-              clientX: rect.left + rect.width / 2,
-              clientY: rect.top + rect.height / 2,
-              bubbles: true
+      if (nextPlaying) {
+        _webViewController!.runJavaScript('''
+          (function() {
+            if (typeof window.dcStartPlayback === 'function') {
+              window.dcStartPlayback();
+            } else {
+              var v = document.querySelector('video');
+              if (v) v.play().catch(function(){});
+            }
+          })();
+        ''');
+      } else {
+        _webViewController!.runJavaScript('''
+          (function() {
+            var vids = document.querySelectorAll('video');
+            vids.forEach(function(v) { v.pause(); });
+            var iframes = document.querySelectorAll('iframe');
+            iframes.forEach(function(ifr) {
+              try {
+                ifr.contentWindow.postMessage('{"event":"command","func":"pauseVideo"}', '*');
+                ifr.contentWindow.postMessage('{"action":"pause"}', '*');
+                ifr.contentWindow.postMessage('pause', '*');
+              } catch(e) {}
             });
-            f.dispatchEvent(evt);
-          }
-        })();
-      ''');
+          })();
+        ''');
+      }
     }
   }
 
@@ -972,7 +1063,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 children: [
                   Expanded(
                     child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+                      behavior: HitTestBehavior.translucent,
                       onTap: _toggleControls,
                       onDoubleTap: () {
                         _seekRelative(-10);
@@ -984,7 +1075,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                   Expanded(
                     child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+                      behavior: HitTestBehavior.translucent,
                       onTap: _toggleControls,
                       onDoubleTap: () {
                         _seekRelative(10);

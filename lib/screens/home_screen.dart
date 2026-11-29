@@ -128,9 +128,9 @@ class _HomeScreenState extends State<HomeScreen> {
               NetflixHero(
                 item: activeHero,
                 isSaved: storage.isInWatchlist(activeHero.id),
-                onPlay: () => _playItem(context, activeHero!),
-                onInfo: () => _openDetails(context, activeHero!),
-                onMyList: () => storage.toggleWatchlist(activeHero!),
+                onPlay: () => _playItem(context, activeHero),
+                onInfo: () => _openDetails(context, activeHero),
+                onMyList: () => storage.toggleWatchlist(activeHero),
               )
             else
               SizedBox(height: MediaQuery.of(context).padding.top + kToolbarHeight + 16),
@@ -411,6 +411,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final providerService = context.read<ProviderService>();
     final storage = context.read<StorageService>();
     final source = await providerService.resolveFastestStreamSource(item);
+    final allSources = item.sources.isNotEmpty ? item.sources : providerService.getSourcesForItem(item);
     if (context.mounted) {
       storage.addToHistory(item);
       Navigator.push(
@@ -421,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
             title: item.title,
             streamUrl: source.url,
             embedUrl: item.embedUrl ?? source.url,
-            sources: item.sources.isNotEmpty ? item.sources : [source],
+            sources: allSources,
             isLive: item.isLive,
           ),
         ),

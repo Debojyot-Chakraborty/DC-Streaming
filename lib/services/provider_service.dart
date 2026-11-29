@@ -446,6 +446,42 @@ class ProviderService extends ChangeNotifier {
     return list;
   }
 
+  /// Public helper to get all 5 working backup streaming servers for any movie/series
+  List<StreamSource> getSourcesForItem(ContentItem item, {int season = 1, int episode = 1}) {
+    final bool isMovie = item.type == 'movie';
+    final id = item.id;
+    final sNum = season;
+    final epNum = episode;
+
+    final serverAnyEmbed = isMovie
+        ? 'https://anyembed.xyz/embed/imdb-movie-$id'
+        : 'https://anyembed.xyz/embed/imdb-tv-$id-$sNum-$epNum';
+
+    final serverVidSrc = isMovie
+        ? 'https://vidsrc.me/embed/movie?imdb=$id'
+        : 'https://vidsrc.me/embed/tv?imdb=$id&season=$sNum&episode=$epNum';
+
+    final serverAutoEmbed = isMovie
+        ? 'https://autoembed.co/movie/imdb/$id'
+        : 'https://autoembed.co/tv/imdb/$id-$sNum-$epNum';
+
+    final server2Embed = isMovie
+        ? 'https://www.2embed.cc/embed/$id'
+        : 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
+
+    final server123Embed = isMovie
+        ? 'https://play2.123embed.net/movie/$id'
+        : 'https://play2.123embed.net/tv/$id/$sNum/$epNum';
+
+    return [
+      StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
+      StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: serverAutoEmbed, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 4)', url: server2Embed, quality: '1080p'),
+      StreamSource(name: 'SuperStream / 123Embed (Server 5)', url: server123Embed, quality: '720p'),
+    ];
+  }
+
   /// Simultaneous parallel stream resolution: races all candidate servers concurrently
   /// Whichever server responds fastest with 200 OK becomes Server 1 immediately!
   Future<StreamSource> resolveFastestStreamSource(ContentItem item) async {
