@@ -17,8 +17,30 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String _activeFilter = 'All';
+  String _activeProvider = 'All Providers';
   int _heroCycleIndex = 0;
   final ScrollController _scrollController = ScrollController();
+
+  List<String> _getProvidersForCategory(String category) {
+    switch (category) {
+      case 'Anime':
+        return ['All Providers', 'Kitsu Anime', 'AniList', 'Hindi Dubbed Anime', 'GogoAnime'];
+      case 'Movies':
+        return ['All Providers', 'MegaRepo', 'CineMeta', 'HDHub4U', 'MovieBox', 'Bollywood/Hindi'];
+      case 'TV Shows':
+        return ['All Providers', 'CineMeta Series', 'SuperStream', 'Indian Web Series'];
+      case 'Sports':
+        return ['All Providers', 'Live Cricket', 'Football & Sports', 'IPTV Sports'];
+      case 'Music':
+        return ['All Providers', '24/7 Music TV', 'Bollywood Hits', 'Global MTV'];
+      case 'Bengali':
+        return ['All Providers', 'Bengali Cinema', 'Hoichoi / Bangla', 'Bangla Live TV'];
+      case 'Hindi':
+        return ['All Providers', 'Bollywood / Hindi', 'HDHub4U Hindi', 'Hindi Web Series'];
+      default:
+        return ['All Providers', 'MegaRepo', 'PhisherRepo', 'Hexated', 'CSX (Indian)'];
+    }
+  }
 
   @override
   void initState() {
@@ -116,7 +138,6 @@ class _HomeScreenState extends State<HomeScreen> {
             // Quick Filter Pills
             Expanded(
               child: SingleChildScrollView(
-                controller: _scrollController,
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(),
                 child: Row(
@@ -140,6 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
         color: const Color(0xFFE50914),
         onRefresh: () => providerService.init(),
         child: ListView(
+          controller: _scrollController,
           padding: EdgeInsets.zero,
           physics: const BouncingScrollPhysics(),
           children: [
@@ -154,6 +176,9 @@ class _HomeScreenState extends State<HomeScreen> {
               )
             else
               SizedBox(height: MediaQuery.of(context).padding.top + kToolbarHeight + 16),
+
+            // Category-Specific Pre-Installed Provider Selector Bar
+            _buildProviderBar(),
 
             // Continue Watching for You
             if (storage.history.isNotEmpty && _activeFilter == 'All')
@@ -388,6 +413,62 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildProviderBar() {
+    final providers = _getProvidersForCategory(_activeFilter);
+    return Container(
+      margin: const EdgeInsets.only(top: 10, bottom: 6),
+      height: 36,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        itemCount: providers.length,
+        itemBuilder: (context, index) {
+          final prov = providers[index];
+          final isSelected = _activeProvider == prov;
+          return GestureDetector(
+            onTap: () {
+              setState(() {
+                _activeProvider = prov;
+                _heroCycleIndex++;
+              });
+            },
+            child: Container(
+              margin: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: isSelected ? const Color(0xFFE50914) : const Color(0xFF222222),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: isSelected ? const Color(0xFFE50914) : Colors.white24,
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.extension,
+                    size: 13,
+                    color: isSelected ? Colors.white : Colors.white60,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    prov,
+                    style: TextStyle(
+                      color: isSelected ? Colors.white : Colors.white70,
+                      fontSize: 12,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildPill(String label) {
     final isSelected = _activeFilter == label;
     return GestureDetector(
@@ -397,6 +478,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _heroCycleIndex++;
           } else {
             _activeFilter = label;
+            _activeProvider = 'All Providers';
             _heroCycleIndex = 0;
           }
         });
