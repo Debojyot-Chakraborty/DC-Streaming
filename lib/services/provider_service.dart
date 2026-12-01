@@ -24,6 +24,12 @@ class ProviderService extends ChangeNotifier {
   List<ContentItem> get allMusic => _allMusic;
   List<ContentItem> get allLiveTv => _allLiveTv;
 
+  int _movieSkip = 100;
+  int _seriesSkip = 100;
+  int _animeSkip = 0;
+  bool _isFetchingMore = false;
+  bool get isFetchingMore => _isFetchingMore;
+
   Future<void> init() async {
     // 1. Instantly load rich in-memory curated catalog (< 20ms, synchronous startup under 1 sec)
     _loadCuratedIndianContent();
@@ -469,17 +475,114 @@ class ProviderService extends ChangeNotifier {
         ? 'https://www.2embed.cc/embed/$id'
         : 'https://www.2embed.cc/embedtv/$id&s=$sNum&e=$epNum';
 
-    final serverMultiMovies = isMovie
-        ? 'https://multiembed.mov/?video_id=$id'
-        : 'https://multiembed.mov/?video_id=$id&s=$sNum&e=$epNum';
+    final server123Embed = isMovie
+        ? 'https://play2.123embed.net/movie/$id'
+        : 'https://play2.123embed.net/tv/$id/$sNum/$epNum';
 
     return [
       StreamSource(name: 'SmashyStream / AnyEmbed (Server 1)', url: serverAnyEmbed, quality: '1080p'),
-      StreamSource(name: 'SuperStream / MultiMovies (Server 2 - Hindi/Multi)', url: serverMultiMovies, quality: '1080p'),
-      StreamSource(name: 'HDHub4U / 2Embed (Server 3 - Hindi/Dub)', url: server2Embed, quality: '1080p'),
-      StreamSource(name: 'MovieBox / VidSrc (Server 4)', url: serverVidSrc, quality: '1080p'),
-      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 5)', url: serverAutoEmbed, quality: '720p'),
+      StreamSource(name: 'MovieBox / VidSrc (Server 2)', url: serverVidSrc, quality: '1080p'),
+      StreamSource(name: 'AllMoviesLand / AutoEmbed (Server 3)', url: serverAutoEmbed, quality: '1080p'),
+      StreamSource(name: 'HDHub4U / 2Embed (Server 4 - Hindi/Dub)', url: server2Embed, quality: '1080p'),
+      StreamSource(name: 'SuperStream / 123Embed (Server 5)', url: server123Embed, quality: '720p'),
     ];
+  }
+
+  /// Infinite scroll loader: fetches next pages of Movies, Series, and Anime
+  Future<void> loadMoreContent() async {
+    if (_isFetchingMore) return;
+    _isFetchingMore = true;
+    notifyListeners();
+
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      // 1. Fetch next page of Movies
+      final mReq = await client.getUrl(Uri.parse('https://v3-cinemeta.strem.io/catalog/movie/top/skip=$_movieSkip.json'));
+      final mResp = await mReq.close().timeout(const Duration(seconds: 6));
+      final mBody = await mResp.transform(utf8.decoder).join();
+      final mMetas = (jsonDecode(mBody)['metas'] as List?) ?? [];
+      for (final m in mMetas) {
+        final id = m['id'] as String? ?? '';
+        final title = m['name'] as String? ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        final item = _createContentItemWithMultiServers(
+          id: id,
+          title: title,
+          poster: 'https://images.metahub.space/poster/medium/$id/img',
+          backdrop: 'https://images.metahub.space/background/medium/$id/img',
+          overview: m['description'] ?? 'Watch $title in Full HD without ads on DC.',
+          rating: (m['imdbRating'] as num?)?.toDouble() ?? 7.8,
+          year: int.tryParse(m['year']?.toString() ?? '') ?? 2024,
+          type: 'movie',
+          genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Action', 'Drama'],
+          language: 'English',
+        );
+        if (!_allMovies.any((e) => e.id == item.id)) _allMovies.add(item);
+      }
+      if (mMetas.isNotEmpty) _movieSkip += 100;
+    } catch (_) {}
+
+    try {
+      // 2. Fetch next page of Series
+      final sReq = await client.getUrl(Uri.parse('https://v3-cinemeta.strem.io/catalog/series/top/skip=$_seriesSkip.json'));
+      final sResp = await sReq.close().timeout(const Duration(seconds: 6));
+      final sBody = await sResp.transform(utf8.decoder).join();
+      final sMetas = (jsonDecode(sBody)['metas'] as List?) ?? [];
+      for (final m in sMetas) {
+        final id = m['id'] as String? ?? '';
+        final title = m['name'] as String? ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        final item = _createContentItemWithMultiServers(
+          id: id,
+          title: title,
+          poster: 'https://images.metahub.space/poster/medium/$id/img',
+          backdrop: 'https://images.metahub.space/background/medium/$id/img',
+          overview: m['description'] ?? 'Watch $title in Full HD without ads on DC.',
+          rating: (m['imdbRating'] as num?)?.toDouble() ?? 8.0,
+          year: int.tryParse(m['year']?.toString() ?? '') ?? 2024,
+          type: 'series',
+          genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Drama', 'Thriller'],
+          language: 'English',
+        );
+        if (!_allSeries.any((e) => e.id == item.id)) _allSeries.add(item);
+      }
+      if (sMetas.isNotEmpty) _seriesSkip += 100;
+    } catch (_) {}
+
+    try {
+      // 3. Fetch Anime from Kitsu Stremio catalog
+      final aUrl = _animeSkip == 0
+          ? 'https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-trending.json'
+          : 'https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-popular/skip=$_animeSkip.json';
+      final aReq = await client.getUrl(Uri.parse(aUrl));
+      final aResp = await aReq.close().timeout(const Duration(seconds: 6));
+      final aBody = await aResp.transform(utf8.decoder).join();
+      final aMetas = (jsonDecode(aBody)['metas'] as List?) ?? [];
+      for (final m in aMetas) {
+        final id = m['id'] as String? ?? '';
+        final title = m['name'] as String? ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = (m['poster'] as String?) ?? '';
+        final backdrop = (m['background'] as String?) ?? poster;
+        final item = _createContentItemWithMultiServers(
+          id: id,
+          title: title,
+          poster: poster,
+          backdrop: backdrop,
+          overview: m['description'] ?? 'Watch $title in Full HD without ads on DC.',
+          rating: double.tryParse(m['imdbRating']?.toString() ?? '') ?? 8.2,
+          year: int.tryParse(m['releaseInfo']?.toString().split('-').first ?? '') ?? 2024,
+          type: 'anime',
+          genres: (m['genres'] as List?)?.map((e) => e.toString()).toList() ?? ['Anime', 'Action'],
+          language: 'Japanese',
+        );
+        if (!_allAnime.any((e) => e.id == item.id)) _allAnime.add(item);
+      }
+      _animeSkip += 50;
+    } catch (_) {}
+
+    _isFetchingMore = false;
+    notifyListeners();
   }
 
   /// Simultaneous parallel stream resolution: races all candidate servers concurrently
